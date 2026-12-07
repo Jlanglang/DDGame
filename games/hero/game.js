@@ -1713,14 +1713,14 @@
   const BG_PARALLAX = 0.12;
   const BG_ART_W = 1600;
   const BG_ART_H = 900;
-  const BG_ART_Y = [-84, -102]; // forest, lair — 地面线对齐 GROUND_Y
+  const BG_ART_Y = [30, -50]; // forest, lair — 亮色版地面线对齐 GROUND_Y
 
   const _bgCache = { reqStage: null, img: null, loading: false, failed: false };
 
   function bgArt() {
     if (typeof Image === 'undefined') return null;
     const stage = G.stage === 1 ? 1 : 0;
-    const src = stage === 1 ? 'assets/bg-lair.jpg' : 'assets/bg-forest.jpg';
+    const src = stage === 1 ? 'assets/bg-lair-bright.jpg' : 'assets/bg-forest-day.jpg';
     if (_bgCache.reqStage !== stage) {
       // 切图：清掉上一张的状态（含失败标记），重新请求
       _bgCache.reqStage = stage;
@@ -1809,8 +1809,23 @@
     return null;
   }
 
-  function drawMonsterSprite(img, height, footY, hitT) {
-    const w = (img.naturalWidth / img.naturalHeight) * height;
+  const _playerArtCache = {};
+
+  function playerArt(kind) {
+    if (typeof Image === 'undefined') return null;
+    if (!_playerArtCache[kind]) _playerArtCache[kind] = { img: null, loading: false, failed: false };
+    const c = _playerArtCache[kind];
+    if (c.img && c.img.complete && c.img.naturalWidth > 0) return c.img;
+    if (c.failed || c.loading) return null;
+    c.loading = true;
+    const img = new Image();
+    img.onload = () => { c.img = img; c.loading = false; };
+    img.onerror = () => { c.loading = false; c.failed = true; };
+    img.src = 'assets/player/hero-' + kind + '.png';
+    return null;
+  }
+
+  function drawMonsterSprite(img, height, footY, hitT) {    const w = (img.naturalWidth / img.naturalHeight) * height;
     const x = -w / 2;
     const y = footY - height;
     ctx.drawImage(img, x, y, w, height);
@@ -1866,7 +1881,7 @@
       rr(ctx, sx, GROUND_Y, sw, sh, 5);
       ctx.fill();
     }
-    ctx.fillStyle = 'rgba(4,8,14,0.55)';
+    ctx.fillStyle = 'rgba(4,8,14,0.35)';
     ctx.fillRect(0, GROUND_Y, G.worldW, 2);
   }
 
@@ -1914,8 +1929,8 @@
     ctx.restore();
 
     const body = ctx.createLinearGradient(0, pl.y, 0, pl.y + ph);
-    body.addColorStop(0, lair ? '#4a2a36' : '#3d4a60');
-    body.addColorStop(1, lair ? '#24131c' : '#18202e');
+    body.addColorStop(0, lair ? '#6a3b47' : '#5a6d82');
+    body.addColorStop(1, lair ? '#3a2028' : '#2e3c4a');
     ctx.fillStyle = body;
     rr(ctx, pl.x, pl.y, pl.w, ph, rad);
     ctx.fill();
@@ -2020,14 +2035,14 @@
       const py = p.y + Math.sin(t * 0.38 + p.drift) * 14 + Math.cos(t * 0.25 + p.phase) * 9;
       if (lair) {
         const u = p.hue;
-        const r = Math.round(lerp(255, 176, u));
-        const g = Math.round(lerp(138, 108, u));
-        const b = Math.round(lerp(138, 255, u));
+        const r = 255;
+        const g = Math.round(lerp(190, 110, u));
+        const b = Math.round(lerp(90, 45, u));
         ctx.fillStyle = `rgb(${r},${g},${b})`;
-        ctx.shadowColor = '#c080ff';
+        ctx.shadowColor = '#ff9a4d';
       } else {
-        ctx.fillStyle = '#ffd27a';
-        ctx.shadowColor = '#ffd27a';
+        ctx.fillStyle = '#ffe08a';
+        ctx.shadowColor = '#ffe08a';
       }
       ctx.globalAlpha = flick * 0.88;
       ctx.shadowBlur = 10;
@@ -2044,13 +2059,19 @@
     const lair = G.stage === 1;
     const y = BG_ART_Y[lair ? 1 : 0];
     ctx.drawImage(img, -cam * BG_PARALLAX, y, BG_ART_W, BG_ART_H);
-    ctx.fillStyle = 'rgba(4,8,16,0.18)';
+    // 白天/暖光：不再冷压暗，只叠一点暖色统一色温
+    ctx.fillStyle = 'rgba(255,230,170,0.05)';
     ctx.fillRect(0, 0, W, H);
-    const fg = ctx.createLinearGradient(0, GROUND_Y - 120, 0, GROUND_Y);
-    fg.addColorStop(0, 'rgba(6,10,18,0)');
-    fg.addColorStop(1, 'rgba(6,10,18,0.85)');
+    const fg = ctx.createLinearGradient(0, GROUND_Y - 140, 0, GROUND_Y);
+    fg.addColorStop(0, 'rgba(40,30,14,0)');
+    fg.addColorStop(1, 'rgba(40,30,14,0.55)');
     ctx.fillStyle = fg;
-    ctx.fillRect(0, GROUND_Y - 120, W, 120);
+    ctx.fillRect(0, GROUND_Y - 140, W, 140);
+    const hudScrim = ctx.createLinearGradient(0, 0, 0, 120);
+    hudScrim.addColorStop(0, 'rgba(0,0,0,0.22)');
+    hudScrim.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = hudScrim;
+    ctx.fillRect(0, 0, W, 120);
     drawBgAtmosphere(lair, cam);
   }
 
@@ -2164,8 +2185,8 @@
       ctx.fillRect(0, GROUND_Y, G.worldW, 6);
     } else {
       const gg = ctx.createLinearGradient(0, GROUND_Y, 0, H);
-      gg.addColorStop(0, lair ? '#241820' : '#1b2334');
-      gg.addColorStop(1, lair ? '#0d0709' : '#0c121c');
+      gg.addColorStop(0, lair ? '#3a2118' : '#2e3d2a');
+      gg.addColorStop(1, lair ? '#1a0d0a' : '#141c12');
       ctx.fillStyle = gg;
       ctx.fillRect(0, GROUND_Y, G.worldW, H - GROUND_Y);
       drawGroundMossLip(lair);
@@ -2253,8 +2274,13 @@
 
     ctx.font = '700 22px "PingFang SC", "Microsoft YaHei", sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillStyle = 'rgba(255, 209, 102, 0.95)';
-    ctx.fillText('商人豆豆', SHOP_X, GROUND_Y - 168);
+    const shopLabel = '商人豆豆';
+    const shopW = ctx.measureText(shopLabel).width;
+    ctx.fillStyle = 'rgba(24,16,10,0.55)';
+    rr(ctx, SHOP_X - shopW / 2 - 10, GROUND_Y - 190, shopW + 20, 28, 14);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(255, 236, 190, 0.98)';
+    ctx.fillText(shopLabel, SHOP_X, GROUND_Y - 168);
     ctx.textAlign = 'left';
   }
 
@@ -2338,55 +2364,70 @@
       : 0;
     const baseY = -bob;
 
-    // 腿
-    const legSwing = p.onGround ? Math.sin(p.anim * 8) * 12 : -8;
-    ctx.fillStyle = '#e8eef8';
-    rr(ctx, -20, baseY - 34, 15, 34, 7);
-    ctx.fill();
-    rr(ctx, 6, baseY - 34, 15, 34, 7);
-    ctx.fill();
+    const idleArt = playerArt('idle');
+    const atkArt = playerArt('attack');
+    const art = (p.attackT > 0 && atkArt) ? atkArt : idleArt;
 
-    // 靴子
-    ctx.fillStyle = '#3f4d6b';
-    rr(ctx, -22 + legSwing * 0.2, baseY - 10, 20, 14, 6);
-    ctx.fill();
-    rr(ctx, 2 - legSwing * 0.2, baseY - 10, 20, 14, 6);
-    ctx.fill();
+    if (art) {
+      const ah = 158;
+      const aw = ah * (art.naturalWidth / art.naturalHeight);
+      const lean = Math.min(1, Math.abs(p.vx) / 420) * 0.05;
+      ctx.save();
+      ctx.translate(0, baseY);
+      ctx.rotate(lean + (p.attackT > 0 ? 0.1 : 0));
+      ctx.drawImage(art, -aw / 2, -ah, aw, ah);
+      ctx.restore();
+    } else {
+      // 腿
+      const legSwing = p.onGround ? Math.sin(p.anim * 8) * 12 : -8;
+      ctx.fillStyle = '#e8eef8';
+      rr(ctx, -20, baseY - 34, 15, 34, 7);
+      ctx.fill();
+      rr(ctx, 6, baseY - 34, 15, 34, 7);
+      ctx.fill();
 
-    // 身体（豆子）
-    const bodyGrad = ctx.createLinearGradient(0, baseY - 104, 0, baseY - 26);
-    bodyGrad.addColorStop(0, '#ffffff');
-    bodyGrad.addColorStop(0.55, '#eef3fb');
-    bodyGrad.addColorStop(1, '#cdd8ea');
-    ctx.fillStyle = bodyGrad;
-    ctx.beginPath();
-    ctx.ellipse(0, baseY - 64, 30, 44, 0, 0, 6.28);
-    ctx.fill();
+      // 靴子
+      ctx.fillStyle = '#3f4d6b';
+      rr(ctx, -22 + legSwing * 0.2, baseY - 10, 20, 14, 6);
+      ctx.fill();
+      rr(ctx, 2 - legSwing * 0.2, baseY - 10, 20, 14, 6);
+      ctx.fill();
 
-    // 围巾
-    ctx.fillStyle = '#e0523f';
-    ctx.beginPath();
-    ctx.ellipse(0, baseY - 92, 27, 11, -0.08, 0, 6.28);
-    ctx.fill();
-    const flap = Math.sin(G.time * 12) * 6;
-    ctx.beginPath();
-    ctx.moveTo(-20, baseY - 92);
-    ctx.quadraticCurveTo(-44, baseY - 84 + flap, -50, baseY - 62 + flap);
-    ctx.quadraticCurveTo(-36, baseY - 72, -18, baseY - 80);
-    ctx.closePath();
-    ctx.fill();
+      // 身体（豆子）
+      const bodyGrad = ctx.createLinearGradient(0, baseY - 104, 0, baseY - 26);
+      bodyGrad.addColorStop(0, '#ffffff');
+      bodyGrad.addColorStop(0.55, '#eef3fb');
+      bodyGrad.addColorStop(1, '#cdd8ea');
+      ctx.fillStyle = bodyGrad;
+      ctx.beginPath();
+      ctx.ellipse(0, baseY - 64, 30, 44, 0, 0, 6.28);
+      ctx.fill();
 
-    // 脸
-    ctx.fillStyle = '#1b2233';
-    ctx.beginPath();
-    ctx.arc(10, baseY - 72, 3.6, 0, 6.28);
-    ctx.arc(23, baseY - 72, 3.6, 0, 6.28);
-    ctx.fill();
-    ctx.fillStyle = 'rgba(255, 158, 196, 0.55)';
-    ctx.beginPath();
-    ctx.arc(6, baseY - 62, 5, 0, 6.28);
-    ctx.arc(27, baseY - 62, 5, 0, 6.28);
-    ctx.fill();
+      // 围巾
+      ctx.fillStyle = '#e0523f';
+      ctx.beginPath();
+      ctx.ellipse(0, baseY - 92, 27, 11, -0.08, 0, 6.28);
+      ctx.fill();
+      const flap = Math.sin(G.time * 12) * 6;
+      ctx.beginPath();
+      ctx.moveTo(-20, baseY - 92);
+      ctx.quadraticCurveTo(-44, baseY - 84 + flap, -50, baseY - 62 + flap);
+      ctx.quadraticCurveTo(-36, baseY - 72, -18, baseY - 80);
+      ctx.closePath();
+      ctx.fill();
+
+      // 脸
+      ctx.fillStyle = '#1b2233';
+      ctx.beginPath();
+      ctx.arc(10, baseY - 72, 3.6, 0, 6.28);
+      ctx.arc(23, baseY - 72, 3.6, 0, 6.28);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(255, 158, 196, 0.55)';
+      ctx.beginPath();
+      ctx.arc(6, baseY - 62, 5, 0, 6.28);
+      ctx.arc(27, baseY - 62, 5, 0, 6.28);
+      ctx.fill();
+    }
 
     drawEntityRimLight(p.dir, baseY, G.stage === 1);
 
@@ -2399,23 +2440,33 @@
 
   function drawSword(p, baseY) {
     let angle = -0.35;
-    let hx = 18;
-    let hy = baseY - 62;
+    let hx = 46;
+    let hy = baseY - 56;
 
     if (p.attackT > 0) {
       const prog = 1 - p.attackT / p.attackDur;
-      angle = lerp(-1.35, 0.85, easeOut(clamp(prog * 1.25, 0, 1)));
-      hx = 14;
-      hy = baseY - 66;
+      angle = lerp(-1.35, 0.45, easeOut(clamp(prog * 1.25, 0, 1)));
+      hx = 42;
+      hy = baseY - 60;
     } else if (p.skillT > 0) {
       angle = G.time * 22;
       hx = 0;
-      hy = baseY - 60;
+      hy = baseY - 52;
     }
 
     ctx.save();
     ctx.translate(hx, hy);
     ctx.rotate(angle);
+    ctx.scale(p.skillT > 0 ? 0.55 : 0.78, p.skillT > 0 ? 0.55 : 0.78);
+
+    // 短短的袖口 + 握剑手套（立牌没有手，补一段，避免剑像浮在身上）
+    ctx.fillStyle = '#e8eef8';
+    rr(ctx, -24, -7, 22, 14, 7);
+    ctx.fill();
+    ctx.fillStyle = '#3f4d6b';
+    ctx.beginPath();
+    ctx.arc(0, 0, 8, 0, 6.28);
+    ctx.fill();
 
     // 剑柄
     ctx.fillStyle = '#7a5a32';
@@ -2985,8 +3036,13 @@
     // 门下的提示：指向对面那张图
     ctx.font = '700 26px "PingFang SC", "Microsoft YaHei", sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillStyle = 'rgba(230, 213, 255, 0.95)';
-    ctx.fillText(po.to === 1 ? '蘑菇王巢穴' : '蘑菇森林', po.x, po.y - 186);
+    const portalLabel = po.to === 1 ? '蘑菇王巢穴' : '蘑菇森林';
+    const portalW = ctx.measureText(portalLabel).width;
+    ctx.fillStyle = 'rgba(20,12,24,0.55)';
+    rr(ctx, po.x - portalW / 2 - 10, po.y - 210, portalW + 20, 30, 15);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(240, 228, 255, 0.98)';
+    ctx.fillText(portalLabel, po.x, po.y - 186);
     ctx.textAlign = 'left';
   }
 

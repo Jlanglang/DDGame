@@ -878,6 +878,8 @@
     if (filled === 0) { toast('先拖一个队员上场'); return; }
 
     G.phase = 'battle';
+    G.toast = '';
+    G.toastT = 0;                       // 清掉「拖进格子」的准备提示，战斗中不再显示
     G.refreshCount = 0;                 // 每波刷新价格重置
     // 待命区不保留：开战就清掉（只当合成中转站用）
     G.bench.fill(null);
@@ -1920,7 +1922,7 @@
     c.fillRect(-60, -60, W + 120, H + 120);
 
     drawBackground(c);
-    drawGrid(c);
+    if (G.phase === 'prep') drawGrid(c);   // 开战后收起摆盘，只留背景和战场
     drawBench(c);
 
     for (const e of G.enemies) drawEnemy(c, e);
@@ -1939,7 +1941,7 @@
       if (G.drag && G.drag.from === 'bench' && G.drag.i === i) continue;
       const p = benchCenter(i);
       if (isCellCard(u)) { drawCellCard(c, p.x, p.y, u.shape, 0.85); continue; }
-      drawUnit(c, p.x, p.y, u, benchUnitScale(u), false);   // 和战场同一套画法（框 + 角标 + 枪管）
+      drawUnit(c, p.x, p.y, u, benchUnitScale(u), false, 2.6);   // 和战场同一套画法（框 + 角标 + 枪管）
     }
 
     drawBullets(c);
@@ -2307,7 +2309,7 @@
   }
 
   // bare = 卡片里的裸单位图：不画编队框、不画角标（卡头已经有稀有度标记）
-  function drawUnit(c, x, y, u, sc, bare) {
+  function drawUnit(c, x, y, u, sc, bare, spriteSc) {
     const k = KINDS[u.kind];
     const star = u.star;
     const rar = rarityOf(star);
@@ -2323,10 +2325,10 @@
     const by = y - fh / 2 + bob;
     const footY = y + body * 0.95;
     const unitImg = unitArt(k.id);
-    const spriteH = unitImg ? fh * 1.12 : 0;
+    const spriteH = unitImg ? CELL * 1.15 * (spriteSc === undefined ? sc : spriteSc) * (1 + (star - 1) * 0.03) : 0;
 
-    if (!bare) {
-      // 先压一圈深色外描边，再上稀有度亮描边：框和同色身体不会糊在一起
+    if (!bare && G.phase !== 'battle') {
+      // 准备阶段才画占格框；开战后收起摆盘，只留人物和状态
       c.save();
       if (rar.glow) { c.shadowColor = rar.color; c.shadowBlur = rar.glow * sc; }
       rr(c, bx, by, fw, fh, Math.min(fw, fh) * 0.2);
@@ -2349,7 +2351,7 @@
       shadowRx = dw0 * 0.34;
       shadowRy = dw0 * 0.11;
     }
-    c.fillStyle = 'rgba(0,0,0,0.34)';
+    c.fillStyle = 'rgba(0,0,0,0.42)';
     c.beginPath();
     c.ellipse(x, footY, shadowRx, shadowRy, 0, 0, Math.PI * 2);
     c.fill();
@@ -2382,11 +2384,20 @@
     }
 
     if (unitImg) {
-      drawArtSprite(c, unitImg, x, footY, spriteH, false);
+      // 待机呼吸/轻摆：准备阶段明显一点，战斗中收小，避免干扰读条
+      const prep = G.phase === 'prep';
+      const phase = x * 0.013 + star * 0.7;
+      const sway = Math.sin(G.time * (prep ? 1.8 : 1.2) + phase) * (prep ? 0.012 : 0.004);
+      const float = Math.sin(G.time * (prep ? 2.3 : 1.5) + phase) * (prep ? 1.2 : 0.4);
+      c.save();
+      c.translate(x, footY + float);
+      c.rotate(sway);
+      drawArtSprite(c, unitImg, 0, 0, spriteH, false);
       if (u.fxT > 0) {
         const a = Math.min(1, u.fxT / 0.45);
-        if (a > 0.12) drawArtSprite(c, unitImg, x, footY, spriteH, a);
+        if (a > 0.12) drawArtSprite(c, unitImg, 0, 0, spriteH, a);
       }
+      c.restore();
     } else {
       // 枪管（朝右，面对敌人）
       c.save();
@@ -2435,8 +2446,15 @@
       }
     }
 
-    // 稀有度角标（C/B/A/S/SS）：压在编队框左上角（卡片里不画，避免和卡头重复）
-    if (!bare) drawRarityBadge(c, bx + 11 * sc, by + 9 * sc, star, sc * 0.8);
+    // 稀有度角标（C/B/A/S/SS）：准备阶段压在框左上；战斗中贴到立牌左上，不占摆盘
+    if (!bare) {
+      if (G.phase === 'battle' && unitImg) {
+        const dw = spriteH * (unitImg.naturalWidth / unitImg.naturalHeight);
+        drawRarityBadge(c, x - dw / 2 + 10 * sc, footY - spriteH + 10 * sc, star, sc * 0.72);
+      } else {
+        drawRarityBadge(c, bx + 11 * sc, by + 9 * sc, star, sc * 0.8);
+      }
+    }
 
     // 血条：受了伤才显示，头顶一根短的
     if (u.hp < u.maxHp) {
@@ -2469,7 +2487,7 @@
     const footY = wy + r * 0.9;
     const spriteH = r * 2.6;
 
-    c.fillStyle = 'rgba(0,0,0,0.3)';
+    c.fillStyle = 'rgba(0,0,0,0.38)';
     c.beginPath();
     c.ellipse(e.x, footY, r * 0.85, r * 0.26, 0, 0, Math.PI * 2);
     c.fill();
@@ -3090,7 +3108,7 @@
       if (!locked) {
         c.save();
         drawUnit(c, r.x + 66, r.y + r.h / 2 + 6,
-          previewUnit(i, Math.min(5, maxStarOf(i))), 1.8 / Math.sqrt(k.w * k.h), true);
+          previewUnit(i, Math.min(5, maxStarOf(i))), 1.8 / Math.sqrt(k.w * k.h), true, 2.2);
         c.restore();
         drawRarityBadge(c, r.x + 28, r.y + 30, Math.min(5, maxStarOf(i)), 0.9);
       } else {
@@ -3222,7 +3240,7 @@
     c.globalAlpha = 1;
     if (!locked) {
       c.save();
-      drawUnit(c, 174, 382, previewUnit(i, Math.min(5, maxStarOf(i))), 2.5 / Math.sqrt(k.w * k.h), true);
+      drawUnit(c, 174, 382, previewUnit(i, Math.min(5, maxStarOf(i))), 2.5 / Math.sqrt(k.w * k.h), true, 3.0);
       c.restore();
       drawRarityBadge(c, 80, 238, Math.min(5, maxStarOf(i)), 1.15);
     }

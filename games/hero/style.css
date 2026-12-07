@@ -141,9 +141,9 @@ body {
 .hub-back {
   padding: calc(var(--u) * 8px) calc(var(--u) * 14px);
   border-radius: 999px;
-  background: rgba(20, 26, 38, 0.72);
-  border: 1px solid rgba(150, 176, 220, 0.18);
-  color: #cfd8ea;
+  background: rgba(43, 33, 27, 0.8);
+  border: 1px solid rgba(255, 222, 176, 0.24);
+  color: #f4e7d2;
   font-size: calc(var(--u) * 14px);
   font-family: inherit;
   letter-spacing: 0.08em;
@@ -151,6 +151,7 @@ body {
   cursor: pointer;
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.08);
 }
 
 .hub-back:active { transform: scale(0.96); }
@@ -538,25 +539,60 @@ body {
   pointer-events: auto;
   touch-action: none;
   -webkit-tap-highlight-color: transparent;
-  transition: transform 0.07s ease, filter 0.12s ease;
+  transition: transform 0.07s ease, filter 0.12s ease, box-shadow 0.12s ease;
   text-shadow: 0 2px 6px rgba(0, 0, 0, 0.65);
+  isolation: isolate;
+}
+
+.btn::before {
+  content: "";
+  position: absolute;
+  inset: 6%;
+  border-radius: 50%;
+  border: calc(var(--u) * 2px) solid rgba(255, 255, 255, 0.28);
+  box-shadow: inset 0 0 calc(var(--u) * 10px) rgba(0, 0, 0, 0.28);
+  pointer-events: none;
+}
+
+.btn::after {
+  content: "";
+  position: absolute;
+  left: 17%;
+  top: 9%;
+  width: 66%;
+  height: 34%;
+  border-radius: 50%;
+  background: radial-gradient(ellipse at 40% 30%, rgba(255, 255, 255, 0.55), rgba(255, 255, 255, 0) 70%);
+  pointer-events: none;
 }
 
 .btn:active,
 .btn.down {
-  transform: scale(0.92);
-  filter: brightness(1.25);
+  transform: translateY(calc(var(--u) * 2px)) scale(0.94);
+  filter: brightness(1.22);
 }
 
 .btn .ico {
-  font-size: calc(var(--u) * 32px);
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   line-height: 1;
 }
 
+.btn .ico svg {
+  width: calc(var(--u) * 34px);
+  height: calc(var(--u) * 34px);
+  filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.45));
+}
+
 .btn .lbl {
+  position: relative;
+  z-index: 1;
   font-size: calc(var(--u) * 14px);
   letter-spacing: 0.08em;
-  opacity: 0.92;
+  opacity: 0.95;
 }
 
 /* 攻击：最大，右下 */
@@ -565,8 +601,8 @@ body {
   bottom: calc(var(--u) * 20px);
   width: calc(var(--u) * 100px);
   height: calc(var(--u) * 100px);
-  background: radial-gradient(circle at 32% 26%, #ff9e6e, #e0523f 58%, #a3261f);
-  box-shadow: 0 10px 26px -8px rgba(224, 82, 63, 0.7), inset 0 2px 0 rgba(255, 255, 255, 0.35);
+  background: radial-gradient(circle at 32% 26%, #ffb07e, #e0523f 58%, #a3261f);
+  box-shadow: 0 calc(var(--u) * 7px) 0 #6f1a14, 0 calc(var(--u) * 16px) calc(var(--u) * 26px) calc(var(--u) * -8px) rgba(224, 82, 63, 0.72), inset 0 2px 0 rgba(255, 255, 255, 0.45);
 }
 
 /* 跳跃：攻击左边 */
@@ -575,8 +611,8 @@ body {
   bottom: calc(var(--u) * 26px);
   width: calc(var(--u) * 90px);
   height: calc(var(--u) * 90px);
-  background: radial-gradient(circle at 32% 26%, #8fd4ff, #3a86d6 60%, #23508f);
-  box-shadow: 0 10px 24px -8px rgba(58, 134, 214, 0.65), inset 0 2px 0 rgba(255, 255, 255, 0.35);
+  background: radial-gradient(circle at 32% 26%, #a8e2ff, #3a86d6 60%, #23508f);
+  box-shadow: 0 calc(var(--u) * 6px) 0 #173a66, 0 calc(var(--u) * 15px) calc(var(--u) * 24px) calc(var(--u) * -8px) rgba(58, 134, 214, 0.66), inset 0 2px 0 rgba(255, 255, 255, 0.45);
 }
 
 /* 技能：更靠左上 */
@@ -585,8 +621,8 @@ body {
   bottom: calc(var(--u) * 116px);
   width: calc(var(--u) * 88px);
   height: calc(var(--u) * 88px);
-  background: radial-gradient(circle at 32% 26%, #e2c6ff, #9060e0 60%, #5a2fa8);
-  box-shadow: 0 10px 24px -8px rgba(144, 96, 224, 0.65), inset 0 2px 0 rgba(255, 255, 255, 0.35);
+  background: radial-gradient(circle at 32% 26%, #f0d8ff, #9060e0 60%, #5a2fa8);
+  box-shadow: 0 calc(var(--u) * 6px) 0 #3f1f78, 0 calc(var(--u) * 15px) calc(var(--u) * 24px) calc(var(--u) * -8px) rgba(144, 96, 224, 0.66), inset 0 2px 0 rgba(255, 255, 255, 0.45);
 }
 
 .btn.skill .ico { font-size: calc(var(--u) * 30px); }

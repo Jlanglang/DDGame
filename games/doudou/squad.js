@@ -82,6 +82,48 @@
 
   const starMul = (s) => Math.pow(TUNE.starGrowth, s - 1);
 
+  /* Q 版立牌 / 敌人 / 战场背景：懒加载，路径相对 squad.html；无 Image 或失败则 null，绘制回退圆球 */
+  const artCache = Object.create(null);
+  function loadArt(url) {
+    if (typeof Image === 'undefined') return null;
+    if (!(url in artCache)) {
+      artCache[url] = { img: null, ok: false };
+      const im = new Image();
+      im.onload = () => { artCache[url].img = im; artCache[url].ok = true; };
+      im.onerror = () => { artCache[url].ok = false; };
+      im.src = url;
+    }
+    const ent = artCache[url];
+    const im = ent.img;
+    if (!ent.ok || !im || !im.complete || im.naturalWidth < 1) return null;
+    return im;
+  }
+  function unitArt(id) { return loadArt('assets/units/' + id + '.png'); }
+  function enemyArt(key) { return loadArt('assets/enemies/' + key + '.png'); }
+  function bgArt() { return loadArt('assets/squad-bg.jpg'); }
+
+  function drawArtSprite(c, img, cx, footY, dh, flash) {
+    const dw = dh * (img.naturalWidth / img.naturalHeight);
+    const top = footY - dh;
+    const left = cx - dw / 2;
+    if (flash) {
+      // flash: 0..1，受击/合成时按强度叠一层提亮；不支持 ctx.filter 的设备退回 alpha 叠亮
+      const k = Math.max(0, Math.min(1, flash));
+      c.save();
+      try {
+        if ('filter' in c) c.filter = 'brightness(' + (1 + 1.8 * k).toFixed(2) + ')';
+        c.globalAlpha = 0.35 + 0.65 * k;
+        c.drawImage(img, left, top, dw, dh);
+      } finally {
+        try { c.filter = 'none'; } catch (_) { /* 老设备没有 filter */ }
+        c.restore();
+      }
+    } else {
+      c.drawImage(img, left, top, dw, dh);
+    }
+    return dw;
+  }
+
   /* ----------------------------------------------------------
      存档（2026-11-20 v0.14）
      ----------------------------------------------------------
@@ -1936,59 +1978,72 @@
   }
 
   function drawBackground(c) {
-    // 整屏底色
-    const g = c.createLinearGradient(0, 0, 0, H);
-    g.addColorStop(0, '#0a1220');
-    g.addColorStop(0.55, '#0d1626');
-    g.addColorStop(1, '#080c14');
-    c.fillStyle = g;
-    c.fillRect(0, 0, W, H);
+    const bg = bgArt();
 
-    /* ---- 上 2/3：战场。以后贴背景图只换这一块（0..SPLIT_Y） ---- */
-    const battle = c.createLinearGradient(0, 0, 0, SPLIT_Y);
-    battle.addColorStop(0, '#0c1a2e');
-    battle.addColorStop(0.55, '#102034');
-    battle.addColorStop(1, '#0b1726');
-    c.fillStyle = battle;
-    c.fillRect(0, 0, W, SPLIT_Y);
+    if (!bg) {
+      // 整屏底色
+      const g = c.createLinearGradient(0, 0, 0, H);
+      g.addColorStop(0, '#0a1220');
+      g.addColorStop(0.55, '#0d1626');
+      g.addColorStop(1, '#080c14');
+      c.fillStyle = g;
+      c.fillRect(0, 0, W, H);
 
-    // 街道：一整条横向路面（战场中段），格子区就压在路上；上下是背景景深
-    const roadTop = GRID.y - 90;
-    const roadBot = GRID.bottom + 90;
-    const road = c.createLinearGradient(0, roadTop, 0, roadBot);
-    road.addColorStop(0, 'rgba(120,160,220,0.02)');
-    road.addColorStop(0.5, 'rgba(120,160,220,0.075)');
-    road.addColorStop(1, 'rgba(120,160,220,0.02)');
-    c.fillStyle = road;
-    c.fillRect(0, roadTop, W, roadBot - roadTop);
+      /* ---- 上 2/3：战场。以后贴背景图只换这一块（0..SPLIT_Y） ---- */
+      const battle = c.createLinearGradient(0, 0, 0, SPLIT_Y);
+      battle.addColorStop(0, '#0c1a2e');
+      battle.addColorStop(0.55, '#102034');
+      battle.addColorStop(1, '#0b1726');
+      c.fillStyle = battle;
+      c.fillRect(0, 0, W, SPLIT_Y);
 
-    // 路缘：上下两条淡线，给街道一个边界
-    c.strokeStyle = 'rgba(130,170,230,0.12)';
-    c.lineWidth = 2;
-    c.beginPath();
-    c.moveTo(0, roadTop);
-    c.lineTo(W, roadTop);
-    c.stroke();
-    c.beginPath();
-    c.moveTo(0, roadBot);
-    c.lineTo(W, roadBot);
-    c.stroke();
+      // 街道：一整条横向路面（战场中段），格子区就压在路上；上下是背景景深
+      const roadTop = GRID.y - 90;
+      const roadBot = GRID.bottom + 90;
+      const road = c.createLinearGradient(0, roadTop, 0, roadBot);
+      road.addColorStop(0, 'rgba(120,160,220,0.02)');
+      road.addColorStop(0.5, 'rgba(120,160,220,0.075)');
+      road.addColorStop(1, 'rgba(120,160,220,0.02)');
+      c.fillStyle = road;
+      c.fillRect(0, roadTop, W, roadBot - roadTop);
 
-    // 车道线：只画在格子区右边（敌人走的街面），给纵深
-    const roadX = GRID.x + GRID.w;
-    c.strokeStyle = 'rgba(120,160,220,0.08)';
-    c.lineWidth = 2;
-    c.setLineDash([26, 26]);
-    for (let y = roadTop + CELL; y < roadBot; y += CELL) {
+      // 路缘：上下两条淡线，给街道一个边界
+      c.strokeStyle = 'rgba(130,170,230,0.12)';
+      c.lineWidth = 2;
       c.beginPath();
-      c.moveTo(roadX + 12, y);
-      c.lineTo(W - 10, y);
+      c.moveTo(0, roadTop);
+      c.lineTo(W, roadTop);
       c.stroke();
+      c.beginPath();
+      c.moveTo(0, roadBot);
+      c.lineTo(W, roadBot);
+      c.stroke();
+
+      // 车道线：只画在格子区右边（敌人走的街面），给纵深
+      const roadX = GRID.x + GRID.w;
+      c.strokeStyle = 'rgba(120,160,220,0.08)';
+      c.lineWidth = 2;
+      c.setLineDash([26, 26]);
+      for (let y = roadTop + CELL; y < roadBot; y += CELL) {
+        c.beginPath();
+        c.moveTo(roadX + 12, y);
+        c.lineTo(W - 10, y);
+        c.stroke();
+      }
+      c.setLineDash([]);
+    } else {
+      c.drawImage(bg, 0, 0, W, SPLIT_Y);
+      c.fillStyle = 'rgba(4,8,16,0.28)';
+      c.fillRect(0, 0, W, SPLIT_Y);
+      const hudTop = c.createLinearGradient(0, 0, 0, 140);
+      hudTop.addColorStop(0, 'rgba(0,0,0,0.45)');
+      hudTop.addColorStop(1, 'rgba(0,0,0,0)');
+      c.fillStyle = hudTop;
+      c.fillRect(0, 0, W, 140);
     }
-    c.setLineDash([]);
 
     // 棋盘地面：格子紧挨着画，不留缝
-    c.fillStyle = 'rgba(18,28,44,0.55)';
+    c.fillStyle = bg ? 'rgba(10,18,32,0.18)' : 'rgba(18,28,44,0.55)';
     c.fillRect(GRID.x - 8, GRID.y - 8, GRID.w + 16, GRID.h + 16);
 
     // 左侧基地线：漏怪就输，这条线就是「家」的边界
@@ -2107,12 +2162,12 @@
       if (G.slots[i]) continue;      // 有单位的格子：底让给单位自己的稀有度框
 
       // 空格：棋盘格一样深浅交替，靠色差分格，不靠留缝
-      c.fillStyle = (col + row) % 2 ? 'rgba(110,160,230,0.075)' : 'rgba(110,160,230,0.04)';
+      c.fillStyle = (col + row) % 2 ? 'rgba(110,160,230,0.13)' : 'rgba(110,160,230,0.07)';
       c.fillRect(x, y, CELL, CELL);
     }
 
     // 分格线：细线压在格子上，不留空隙
-    c.strokeStyle = 'rgba(110,150,210,0.10)';
+    c.strokeStyle = 'rgba(110,150,210,0.16)';
     c.lineWidth = 1;
     for (let col = 1; col < GRID.cols; col++) {
       c.beginPath();
@@ -2189,12 +2244,12 @@
       c.font = '900 34px "PingFang SC","Microsoft YaHei",system-ui,sans-serif';
       c.fillStyle = 'rgba(200,220,255,0.85)';
       c.fillText('交战中', BENCH.x0 + BENCH.w / 2, y + 70);
-      c.font = '800 21px "PingFang SC",system-ui,sans-serif';
-      c.fillStyle = 'rgba(255,170,130,0.9)';
-      c.fillText(`第 ${G.wave} 波 · 场上 ${G.enemies.length} 个敌人`, BENCH.x0 + BENCH.w / 2, y + 112);
-      c.font = '600 17px "PingFang SC",system-ui,sans-serif';
-      c.fillStyle = 'rgba(160,185,225,0.55)';
-      c.fillText('漏一个怪就输 · 清完这一波自动回准备', BENCH.x0 + BENCH.w / 2, y + 152);
+      c.font = '800 24px "PingFang SC",system-ui,sans-serif';
+      c.fillStyle = 'rgba(255,170,130,0.95)';
+      c.fillText(`第 ${G.wave} 波 · 场上 ${G.enemies.length} 敌`, BENCH.x0 + BENCH.w / 2, y + 112);
+      c.font = '600 20px "PingFang SC",system-ui,sans-serif';
+      c.fillStyle = '#adb9cc';
+      c.fillText('漏怪即输 · 清波自动回准备', BENCH.x0 + BENCH.w / 2, y + 152);
       return;
     }
 
@@ -2226,8 +2281,8 @@
       if (!G.bench[i]) {
         c.textAlign = 'center';
         c.textBaseline = 'middle';
-        c.font = '600 15px "PingFang SC",system-ui,sans-serif';
-        c.fillStyle = 'rgba(140,165,205,0.28)';
+        c.font = '600 20px "PingFang SC",system-ui,sans-serif';
+        c.fillStyle = 'rgba(169,183,204,0.42)';
         c.fillText('空位', r.x + r.w / 2, r.y + r.h / 2);
       }
     }
@@ -2266,6 +2321,9 @@
     const fh = (u.h || 1) * CELL * 0.95 * sc;
     const bx = x - fw / 2;
     const by = y - fh / 2 + bob;
+    const footY = y + body * 0.95;
+    const unitImg = unitArt(k.id);
+    const spriteH = unitImg ? fh * 1.12 : 0;
 
     if (!bare) {
       // 先压一圈深色外描边，再上稀有度亮描边：框和同色身体不会糊在一起
@@ -2283,16 +2341,23 @@
       c.restore();
     }
 
-    // 影子
+    // 影子（有立牌时按立牌宽度）
+    let shadowRx = body * 0.9;
+    let shadowRy = body * 0.28;
+    if (unitImg) {
+      const dw0 = spriteH * (unitImg.naturalWidth / unitImg.naturalHeight);
+      shadowRx = dw0 * 0.34;
+      shadowRy = dw0 * 0.11;
+    }
     c.fillStyle = 'rgba(0,0,0,0.34)';
     c.beginPath();
-    c.ellipse(x, y + body * 0.95, body * 0.9, body * 0.28, 0, 0, Math.PI * 2);
+    c.ellipse(x, footY, shadowRx, shadowRy, 0, 0, Math.PI * 2);
     c.fill();
 
     // 脚下光环：S 起金色，SS 红色更强
     if (star >= 4) {
       c.save();
-      c.translate(x, y + body * 0.95);
+      c.translate(x, footY);
       c.rotate(G.time * 0.9);
       c.strokeStyle = star >= 5 ? 'rgba(255,110,110,0.58)' : 'rgba(255,214,102,0.46)';
       c.lineWidth = 2.5;
@@ -2316,61 +2381,69 @@
       c.fill();
     }
 
-    // 枪管（朝右，面对敌人）
-    c.save();
-    c.translate(x, y + bob);
-    c.fillStyle = k.deep;
-    rr(c, body * 0.52, -body * 0.26, body * 1.02, body * 0.30, 4);
-    c.fill();
-    c.fillStyle = k.color;
-    rr(c, body * 1.34, -body * 0.23, body * 0.22, body * 0.25, 3);
-    c.fill();
-    c.restore();
+    if (unitImg) {
+      drawArtSprite(c, unitImg, x, footY, spriteH, false);
+      if (u.fxT > 0) {
+        const a = Math.min(1, u.fxT / 0.45);
+        if (a > 0.12) drawArtSprite(c, unitImg, x, footY, spriteH, a);
+      }
+    } else {
+      // 枪管（朝右，面对敌人）
+      c.save();
+      c.translate(x, y + bob);
+      c.fillStyle = k.deep;
+      rr(c, body * 0.52, -body * 0.26, body * 1.02, body * 0.30, 4);
+      c.fill();
+      c.fillStyle = k.color;
+      rr(c, body * 1.34, -body * 0.23, body * 0.22, body * 0.25, 3);
+      c.fill();
+      c.restore();
 
-    // 身体
-    const g2 = c.createLinearGradient(x, y - body + bob, x, y + body + bob);
-    g2.addColorStop(0, k.color);
-    g2.addColorStop(1, k.deep);
-    c.fillStyle = g2;
-    c.beginPath();
-    c.arc(x, y + bob, body, 0, Math.PI * 2);
-    c.fill();
+      // 身体
+      const g2 = c.createLinearGradient(x, y - body + bob, x, y + body + bob);
+      g2.addColorStop(0, k.color);
+      g2.addColorStop(1, k.deep);
+      c.fillStyle = g2;
+      c.beginPath();
+      c.arc(x, y + bob, body, 0, Math.PI * 2);
+      c.fill();
 
-    c.lineWidth = 2.5;
-    c.strokeStyle = 'rgba(8,14,24,0.65)';
-    c.stroke();
+      c.lineWidth = 2.5;
+      c.strokeStyle = 'rgba(8,14,24,0.65)';
+      c.stroke();
 
-    // 眼睛
-    const ex = body * 0.34;
-    const ey = -body * 0.12;
-    c.fillStyle = '#f7fbff';
-    c.beginPath(); c.arc(x - ex, y + ey + bob, body * 0.26, 0, Math.PI * 2); c.fill();
-    c.beginPath(); c.arc(x + ex, y + ey + bob, body * 0.26, 0, Math.PI * 2); c.fill();
-    c.fillStyle = '#11161f';
-    c.beginPath(); c.arc(x - ex + body * 0.05, y + ey + bob + body * 0.04, body * 0.12, 0, Math.PI * 2); c.fill();
-    c.beginPath(); c.arc(x + ex + body * 0.05, y + ey + bob + body * 0.04, body * 0.12, 0, Math.PI * 2); c.fill();
+      // 眼睛
+      const ex = body * 0.34;
+      const ey = -body * 0.12;
+      c.fillStyle = '#f7fbff';
+      c.beginPath(); c.arc(x - ex, y + ey + bob, body * 0.26, 0, Math.PI * 2); c.fill();
+      c.beginPath(); c.arc(x + ex, y + ey + bob, body * 0.26, 0, Math.PI * 2); c.fill();
+      c.fillStyle = '#11161f';
+      c.beginPath(); c.arc(x - ex + body * 0.05, y + ey + bob + body * 0.04, body * 0.12, 0, Math.PI * 2); c.fill();
+      c.beginPath(); c.arc(x + ex + body * 0.05, y + ey + bob + body * 0.04, body * 0.12, 0, Math.PI * 2); c.fill();
+
+      // 刚合成：本体闪白（局部反馈，不整屏闪）
+      if (u.fxT > 0) {
+        const a = Math.min(1, u.fxT / 0.45);
+        c.save();
+        c.globalAlpha = 0.5 * a;
+        c.fillStyle = '#fff6d0';
+        c.beginPath();
+        c.arc(x, y + bob, body * (1 + (1 - a) * 0.45), 0, Math.PI * 2);
+        c.fill();
+        c.restore();
+      }
+    }
 
     // 稀有度角标（C/B/A/S/SS）：压在编队框左上角（卡片里不画，避免和卡头重复）
     if (!bare) drawRarityBadge(c, bx + 11 * sc, by + 9 * sc, star, sc * 0.8);
-
-    // 刚合成：本体闪白（局部反馈，不整屏闪）
-    if (u.fxT > 0) {
-      const a = Math.min(1, u.fxT / 0.45);
-      c.save();
-      c.globalAlpha = 0.5 * a;
-      c.fillStyle = '#fff6d0';
-      c.beginPath();
-      c.arc(x, y + bob, body * (1 + (1 - a) * 0.45), 0, Math.PI * 2);
-      c.fill();
-      c.restore();
-    }
 
     // 血条：受了伤才显示，头顶一根短的
     if (u.hp < u.maxHp) {
       const pct = clamp(u.hp / u.maxHp, 0, 1);
       const bw2 = body * 1.9;
       const hx = x - bw2 / 2;
-      const hy = by - 8 * sc;
+      const hy = (unitImg ? footY - spriteH : by) - 8 * sc;
       c.fillStyle = 'rgba(0,0,0,0.55)';
       rr(c, hx, hy, bw2, 6 * sc, 3 * sc);
       c.fill();
@@ -2383,10 +2456,8 @@
   function drawEnemy(c, e) {
     const r = e.r;
     const boss = e.boss ? BOSS[e.boss] : null;
-    c.fillStyle = 'rgba(0,0,0,0.3)';
-    c.beginPath();
-    c.ellipse(e.x, e.y + r * 0.9, r * 0.85, r * 0.26, 0, 0, Math.PI * 2);
-    c.fill();
+    const enemyKey = e.boss === 'minor' ? 'boss-minor' : e.boss === 'major' ? 'boss-major' : 'grunt';
+    const enemyImg = enemyArt(enemyKey);
 
     // 正在啃人：朝目标压一下，加两道抓痕
     const biting = !!e.atkTarget;
@@ -2394,8 +2465,16 @@
     const wy = e.y + lunge;
 
     const wob = Math.sin(e.t) * 2;
+    const drawX = e.x + wob;
+    const footY = wy + r * 0.9;
+    const spriteH = r * 2.6;
 
-    // BOSS：外圈光环 + 头顶两只角（一眼看出不是小兵）
+    c.fillStyle = 'rgba(0,0,0,0.3)';
+    c.beginPath();
+    c.ellipse(e.x, footY, r * 0.85, r * 0.26, 0, 0, Math.PI * 2);
+    c.fill();
+
+    // BOSS：外圈光环 + 头顶两只角（贴图里已有角则跳过）
     if (boss) {
       c.save();
       c.shadowColor = boss.color;
@@ -2408,36 +2487,50 @@
       c.stroke();
       c.restore();
       c.globalAlpha = 1;
-      c.fillStyle = boss.color;
-      for (let s = -1; s <= 1; s += 2) {
-        c.beginPath();
-        c.moveTo(e.x + s * r * 0.45 + wob, wy - r * 0.92);
-        c.lineTo(e.x + s * r * 0.78 + wob, wy - r * 1.52);
-        c.lineTo(e.x + s * r * 0.18 + wob, wy - r * 1.02);
-        c.closePath();
-        c.fill();
+      if (!enemyImg) {
+        c.fillStyle = boss.color;
+        for (let s = -1; s <= 1; s += 2) {
+          c.beginPath();
+          c.moveTo(e.x + s * r * 0.45 + wob, wy - r * 0.92);
+          c.lineTo(e.x + s * r * 0.78 + wob, wy - r * 1.52);
+          c.lineTo(e.x + s * r * 0.18 + wob, wy - r * 1.02);
+          c.closePath();
+          c.fill();
+        }
       }
     }
 
-    const g = c.createLinearGradient(e.x, wy - r, e.x, wy + r);
-    g.addColorStop(0, biting ? '#ff9a72' : (boss ? boss.color : '#ff7a62'));
-    g.addColorStop(1, boss ? boss.deep : '#a92f28');
-    c.fillStyle = g;
-    c.beginPath();
-    c.arc(e.x + wob, wy, r, 0, Math.PI * 2);
-    c.fill();
-    c.lineWidth = 2.5;
-    c.strokeStyle = 'rgba(20,8,8,0.6)';
-    c.stroke();
-
-    // 受击闪白：一枪没打死也要有「打中了」的反馈
-    if (e.hitT > 0) {
-      c.globalAlpha = Math.min(1, e.hitT / 0.1) * 0.6;
-      c.fillStyle = '#ffffff';
+    if (enemyImg) {
+      drawArtSprite(c, enemyImg, drawX, footY, spriteH, false);
+      if (e.hitT > 0) drawArtSprite(c, enemyImg, drawX, footY, spriteH, Math.min(1, e.hitT / 0.1));
+    } else {
+      const g = c.createLinearGradient(e.x, wy - r, e.x, wy + r);
+      g.addColorStop(0, biting ? '#ff9a72' : (boss ? boss.color : '#ff7a62'));
+      g.addColorStop(1, boss ? boss.deep : '#a92f28');
+      c.fillStyle = g;
       c.beginPath();
       c.arc(e.x + wob, wy, r, 0, Math.PI * 2);
       c.fill();
-      c.globalAlpha = 1;
+      c.lineWidth = 2.5;
+      c.strokeStyle = 'rgba(20,8,8,0.6)';
+      c.stroke();
+
+      // 受击闪白：一枪没打死也要有「打中了」的反馈
+      if (e.hitT > 0) {
+        c.globalAlpha = Math.min(1, e.hitT / 0.1) * 0.6;
+        c.fillStyle = '#ffffff';
+        c.beginPath();
+        c.arc(e.x + wob, wy, r, 0, Math.PI * 2);
+        c.fill();
+        c.globalAlpha = 1;
+      }
+
+      c.fillStyle = '#fff2ea';
+      c.beginPath(); c.arc(e.x - r * 0.32 + wob, wy - r * 0.12, r * 0.22, 0, Math.PI * 2); c.fill();
+      c.beginPath(); c.arc(e.x + r * 0.32 + wob, wy - r * 0.12, r * 0.22, 0, Math.PI * 2); c.fill();
+      c.fillStyle = '#2a0a08';
+      c.beginPath(); c.arc(e.x - r * 0.32 + wob, wy - r * 0.1, r * 0.1, 0, Math.PI * 2); c.fill();
+      c.beginPath(); c.arc(e.x + r * 0.32 + wob, wy - r * 0.1, r * 0.1, 0, Math.PI * 2); c.fill();
     }
 
     if (biting) {
@@ -2449,13 +2542,6 @@
         c.stroke();
       }
     }
-
-    c.fillStyle = '#fff2ea';
-    c.beginPath(); c.arc(e.x - r * 0.32 + wob, wy - r * 0.12, r * 0.22, 0, Math.PI * 2); c.fill();
-    c.beginPath(); c.arc(e.x + r * 0.32 + wob, wy - r * 0.12, r * 0.22, 0, Math.PI * 2); c.fill();
-    c.fillStyle = '#2a0a08';
-    c.beginPath(); c.arc(e.x - r * 0.32 + wob, wy - r * 0.1, r * 0.1, 0, Math.PI * 2); c.fill();
-    c.beginPath(); c.arc(e.x + r * 0.32 + wob, wy - r * 0.1, r * 0.1, 0, Math.PI * 2); c.fill();
 
     // 血条：BOSS 更宽更粗
     if (e.hp < e.maxHp) {
@@ -2566,29 +2652,36 @@
     c.stroke();
     c.textAlign = 'center';
     c.textBaseline = 'middle';
-    c.font = '900 15px "PingFang SC",system-ui,sans-serif';
+    c.font = '900 18px "PingFang SC",system-ui,sans-serif';
     c.fillStyle = 'rgba(120,80,10,0.8)';
     c.fillText('G', cx, cy + 1);
 
     const amount = String(Math.floor(G.coins));
     c.textAlign = 'left';
-    c.font = '900 30px "PingFang SC","Microsoft YaHei",system-ui,sans-serif';
+    c.font = '900 32px "PingFang SC","Microsoft YaHei",system-ui,sans-serif';
     c.fillStyle = '#ffd166';
     c.fillText(amount, r.x + 54, cy + 1);
     const aw = c.measureText(amount).width;
-    c.font = '600 16px "PingFang SC",system-ui,sans-serif';
-    c.fillStyle = 'rgba(190,210,240,0.6)';
-    c.fillText('金币', r.x + 54 + aw + 10, cy + 3);
+    c.font = '600 20px "PingFang SC",system-ui,sans-serif';
+    c.fillStyle = '#c8d4e8';
+    c.fillText('金币', r.x + 54 + aw + 8, cy + 2);
 
     // 右侧一行玩法提示，不抢戏
     c.textAlign = 'right';
-    c.font = '600 16px "PingFang SC",system-ui,sans-serif';
-    c.fillStyle = 'rgba(150,175,215,0.55)';
+    c.font = '600 20px "PingFang SC",system-ui,sans-serif';
+    c.fillStyle = '#a9b7cc';
     c.fillText(G.phase === 'battle' ? '金币：顾问 / 清波 / 三选一' : '点选后点格子/拖拽都可以',
       W - 26, COIN.y + COIN.h / 2 + 1);
   }
 
   function drawHud(c) {
+    // 顶栏底衬：街道再亮也读得清；按钮后画，不会被遮住
+    const topFade = c.createLinearGradient(0, 0, 0, 76);
+    topFade.addColorStop(0, 'rgba(4,8,14,0.62)');
+    topFade.addColorStop(1, 'rgba(4,8,14,0)');
+    c.fillStyle = topFade;
+    c.fillRect(0, 0, W, 76);
+
     // 顶栏：关卡 / 波次 / 剩余（金币已经挪到下半区）
     c.textBaseline = 'middle';
     c.textAlign = 'left';
@@ -2596,17 +2689,17 @@
     c.fillStyle = '#e9f1ff';
     c.fillText(`${TUNE.worldName || '第一世界'} · 第 ${G.stage} 关 · ${G.wave}/${TUNE.waves} 波`, 24, 38);
 
-    c.font = '700 18px "PingFang SC",system-ui,sans-serif';
-    c.fillStyle = G.phase === 'battle' ? 'rgba(255,150,120,0.9)' : 'rgba(150,180,220,0.7)';
+    c.font = '700 20px "PingFang SC",system-ui,sans-serif';
+    c.fillStyle = G.phase === 'battle' ? 'rgba(255,150,120,0.95)' : '#b4c2d6';
     c.fillText(G.phase === 'battle' ? '交战中' : G.phase === 'choose' ? '升级中' : '准备', 24, 82);
 
     // 本关等级 / 经验（杀怪升级，每关最多 20 次）
     c.fillStyle = '#ffd166';
-    c.font = '800 18px "PingFang SC",system-ui,sans-serif';
-    c.fillText(`Lv.${G.level}/${TUNE.levelCap}`, 96, 82);
-    c.font = '600 15px "PingFang SC",system-ui,sans-serif';
-    c.fillStyle = 'rgba(170,195,230,0.7)';
-    c.fillText(G.level >= TUNE.levelCap ? '经验 已满' : `经验 ${Math.floor(G.xp)}/${xpNeed(G.level)}`, 196, 82);
+    c.font = '800 24px "PingFang SC",system-ui,sans-serif';
+    c.fillText(`Lv.${G.level}/${TUNE.levelCap}`, 104, 82);
+    c.font = '600 20px "PingFang SC",system-ui,sans-serif';
+    c.fillStyle = '#b4c2d6';
+    c.fillText(G.level >= TUNE.levelCap ? '经验满' : `经验 ${Math.floor(G.xp)}/${xpNeed(G.level)}`, 208, 82);
 
     // 进度条
     const px = 24, py = 104, pw = W - 48, ph = 8;
@@ -2652,14 +2745,23 @@
     c.lineWidth = 1.5;
     c.strokeStyle = G.speed > 1 ? 'rgba(255,190,90,0.75)' : 'rgba(143,216,255,0.28)';
     c.stroke();
-    c.textAlign = 'center';
     c.textBaseline = 'middle';
-    c.font = '900 30px "PingFang SC","Microsoft YaHei",system-ui,sans-serif';
-    c.fillStyle = G.speed > 1 ? '#ffc46b' : 'rgba(200,220,255,0.8)';
-    c.fillText(`×${G.speed}`, SPEED_BTN.x + SPEED_BTN.w / 2, SPEED_BTN.y + 34);
-    c.font = '600 14px "PingFang SC",system-ui,sans-serif';
-    c.fillStyle = 'rgba(160,185,225,0.6)';
-    c.fillText('倍速', SPEED_BTN.x + SPEED_BTN.w / 2, SPEED_BTN.y + 64);
+    const spCx = SPEED_BTN.x + SPEED_BTN.w / 2;
+    const spCy = SPEED_BTN.y + SPEED_BTN.h / 2;
+    const spMain = `×${G.speed}`;
+    c.font = '900 28px "PingFang SC","Microsoft YaHei",system-ui,sans-serif';
+    const spMainW = c.measureText(spMain).width;
+    c.font = '600 18px "PingFang SC",system-ui,sans-serif';
+    const spSubW = c.measureText('倍速').width;
+    const spTotalW = spMainW + 6 + spSubW;
+    c.textAlign = 'left';
+    c.font = '900 28px "PingFang SC","Microsoft YaHei",system-ui,sans-serif';
+    c.fillStyle = G.speed > 1 ? '#ffc46b' : '#e8f0ff';
+    c.fillText(spMain, spCx - spTotalW / 2, spCy);
+    c.font = '600 18px "PingFang SC",system-ui,sans-serif';
+    c.fillStyle = '#a9b7cc';
+    c.fillText('倍速', spCx - spTotalW / 2 + spMainW + 6, spCy);
+    c.textAlign = 'center';
 
     // 养成 / 音效：顶栏右侧
     rr(c, PANEL_BTN.x, PANEL_BTN.y, PANEL_BTN.w, PANEL_BTN.h, 12);
@@ -2669,7 +2771,7 @@
     c.strokeStyle = 'rgba(255,209,102,0.4)';
     c.stroke();
     c.textAlign = 'center';
-    c.font = '700 22px "PingFang SC",system-ui,sans-serif';
+    c.font = '700 24px "PingFang SC",system-ui,sans-serif';
     c.fillStyle = '#ffd166';
     c.fillText('养成', PANEL_BTN.x + PANEL_BTN.w / 2, PANEL_BTN.y + PANEL_BTN.h / 2);
 
@@ -2680,8 +2782,8 @@
     c.strokeStyle = muted ? 'rgba(150,176,220,0.2)' : 'rgba(143,216,255,0.4)';
     c.stroke();
     c.textAlign = 'center';
-    c.font = '700 22px "PingFang SC",system-ui,sans-serif';
-    c.fillStyle = muted ? 'rgba(160,180,210,0.55)' : '#8fd8ff';
+    c.font = '700 24px "PingFang SC",system-ui,sans-serif';
+    c.fillStyle = muted ? '#a9b7cc' : '#8fd8ff';
     c.fillText(muted ? '静音' : '音效', MUTE_BTN.x + MUTE_BTN.w / 2, MUTE_BTN.y + MUTE_BTN.h / 2);
 
     // 选中单位：脚下高亮圈（点按合成）
@@ -2732,8 +2834,8 @@
     c.fillStyle = enabled ? '#ffffff' : 'rgba(200,215,240,0.5)';
     c.fillText(label, r.x + r.w / 2, r.y + r.h * 0.4);
 
-    c.font = '700 18px "PingFang SC",system-ui,sans-serif';
-    c.fillStyle = enabled ? 'rgba(230,255,240,0.8)' : 'rgba(180,200,230,0.4)';
+    c.font = '700 20px "PingFang SC",system-ui,sans-serif';
+    c.fillStyle = enabled ? 'rgba(230,255,240,0.88)' : '#a9b7cc';
     c.fillText(sub, r.x + r.w / 2, r.y + r.h * 0.78);
   }
 
@@ -2938,8 +3040,8 @@
       c.stroke();
       c.textAlign = 'center';
       c.textBaseline = 'middle';
-      c.font = '700 15px "PingFang SC",system-ui,sans-serif';
-      c.fillStyle = 'rgba(200,225,255,0.8)';
+      c.font = '700 20px "PingFang SC",system-ui,sans-serif';
+      c.fillStyle = '#dbe8ff';
       c.fillText(label, r.x + r.w / 2, r.y + r.h / 2);
     }
 
@@ -2949,15 +3051,15 @@
     c.fillStyle = '#ffe08a';
     c.fillText('养成', W / 2, 48);
 
-    c.font = '600 17px "PingFang SC","Microsoft YaHei",system-ui,sans-serif';
-    c.fillStyle = 'rgba(190,210,240,0.8)';
-    c.fillText(`强化点 ${SAVE.pts} · 单兵加点上限 ${attrCap()} · 每点 +${Math.round(ATTR_PCT.dmg * 100)}% 攻击 · 本关 Lv.${G.level}/${TUNE.levelCap}`, W / 2, 82);
-    c.fillStyle = 'rgba(150,180,220,0.7)';
-    c.font = '600 15px "PingFang SC","Microsoft YaHei",system-ui,sans-serif';
-    c.fillText('点卡片进详情花点升级 · 专精 Lv5 / 7 / 9 / 10 各解锁 1 个', W / 2, 106);
+    c.font = '600 20px "PingFang SC","Microsoft YaHei",system-ui,sans-serif';
+    c.fillStyle = '#c8d4e8';
+    c.fillText(`强化点 ${SAVE.pts} · 上限 ${attrCap()} · +${Math.round(ATTR_PCT.dmg * 100)}%攻 · Lv.${G.level}/${TUNE.levelCap}`, W / 2, 82);
+    c.fillStyle = '#a9b7cc';
+    c.font = '600 20px "PingFang SC","Microsoft YaHei",system-ui,sans-serif';
+    c.fillText('点卡进详情升级 · 专精 5/7/9/10 解锁', W / 2, 106);
 
     c.textAlign = 'right';
-    c.font = '800 20px "PingFang SC",system-ui,sans-serif';
+    c.font = '800 24px "PingFang SC",system-ui,sans-serif';
     c.fillStyle = '#ffd166';
     c.fillText(`强化点 ${SAVE.pts} · 通关 ${SAVE.cleared.filter(Boolean).length}/${TUNE.stages}`, W - 40, 48);
 
@@ -2996,52 +3098,63 @@
         c.font = '900 32px "PingFang SC",system-ui,sans-serif';
         c.fillStyle = 'rgba(140,165,205,0.35)';
         c.fillText('?', r.x + 66, r.y + r.h / 2 - 6);
-        c.font = '600 13px "PingFang SC",system-ui,sans-serif';
+        c.font = '600 20px "PingFang SC",system-ui,sans-serif';
+        c.fillStyle = '#a9b7cc';
         c.fillText(`第 ${k.unlock} 关`, r.x + 66, r.y + r.h / 2 + 26);
       }
 
       // 右侧文字
       c.textAlign = 'left';
-      c.font = '900 23px "PingFang SC","Microsoft YaHei",system-ui,sans-serif';
-      c.fillStyle = locked ? 'rgba(150,170,200,0.55)' : '#eef4ff';
+      c.font = '900 22px "PingFang SC","Microsoft YaHei",system-ui,sans-serif';
+      c.fillStyle = locked ? '#a9b7cc' : '#eef4ff';
       c.fillText(locked ? '？？？' : k.name, r.x + 136, r.y + 38);
 
       if (locked) {
-        c.font = '600 14px "PingFang SC",system-ui,sans-serif';
-        c.fillStyle = 'rgba(160,185,220,0.65)';
+        c.font = '600 20px "PingFang SC",system-ui,sans-serif';
+        c.fillStyle = '#b4c2d6';
         c.fillText(`第 ${k.unlock} 关解锁`, r.x + 136, r.y + 66);
         continue;
       }
 
-      c.font = '600 14px "PingFang SC",system-ui,sans-serif';
-      c.fillStyle = 'rgba(170,195,230,0.78)';
-      c.fillText(`${k.role} · ${k.skill}`, r.x + 136, r.y + 64);
+      c.font = '600 20px "PingFang SC",system-ui,sans-serif';
+      c.fillStyle = '#c8d4e8';
+      const roleLine = `${k.role} · ${k.skill}`;
+      c.font = '600 17px "PingFang SC",system-ui,sans-serif';
+      wrapText(c, roleLine.length > 10 ? roleLine.slice(0, 9) + '…' : roleLine, r.x + 136, r.y + 64, r.w - 148, 19, 1);
 
-      c.font = '800 17px "PingFang SC",system-ui,sans-serif';
+      c.font = '800 20px "PingFang SC",system-ui,sans-serif';
       c.fillStyle = k.color;
       c.fillText(`点 ${totalPointsOf(i)}/${attrCap()}`, r.x + 136, r.y + 92);
-      c.font = '600 13px "PingFang SC",system-ui,sans-serif';
-      c.fillStyle = 'rgba(170,195,230,0.7)';
-      c.fillText(`可合 ${maxStarOf(i)} 星`, r.x + 224, r.y + 92);
+      c.font = '600 18px "PingFang SC",system-ui,sans-serif';
+      c.fillStyle = '#b4c2d6';
+      c.fillText(`合${maxStarOf(i)}星`, r.x + 240, r.y + 92);
 
       const cells = statCells(i);
-      c.font = '600 13px "PingFang SC",system-ui,sans-serif';
-      c.fillStyle = 'rgba(220,235,255,0.78)';
-      c.fillText(`生命 ${cells[0][1]} · ${k.dmg > 0 ? '攻击 ' + cells[1][1] : '光环 ' + cells[8][1]}`, r.x + 136, r.y + 120);
-      c.fillText(k.dmg > 0 ? `射程 ${cells[3][1]} · 攻速 ${cells[2][1]}` : `特性 ${kindTrait(k)} · 辅助位`, r.x + 136, r.y + 144);
+      c.font = '600 17px "PingFang SC",system-ui,sans-serif';
+      c.fillStyle = '#dbe8ff';
+      c.fillText(`生命 ${cells[0][1]} · ${k.dmg > 0 ? '攻 ' + cells[1][1] : '环 ' + cells[9][1]}`, r.x + 136, r.y + 120);
+      c.fillText(k.dmg > 0 ? `距 ${cells[3][1]} · 速 ${cells[2][1]}` : `${kindTrait(k)} · 辅助`, r.x + 136, r.y + 144);
 
       const nodes = MASTERY[k.id] || [];
       const got = nodes.slice(0, skillCount(i));
       const next = nodes[skillCount(i)];
-      c.fillStyle = got.length ? 'rgba(126,232,162,0.9)' : 'rgba(150,175,215,0.55)';
-      c.font = '600 13px "PingFang SC",system-ui,sans-serif';
-      c.fillText(`技能 ${got.length}/4${got.length ? ' · ' + got[got.length - 1].text : ''}`, r.x + 136, r.y + 174);
-      c.fillStyle = 'rgba(160,190,230,0.62)';
-      c.fillText(next ? `下个技能：${next.text}（花 ${SKILL_COST[got.length]} 点）` : '技能全部解锁', r.x + 136, r.y + 196);
+      c.fillStyle = got.length ? 'rgba(126,232,162,0.95)' : '#a9b7cc';
+      c.font = '600 17px "PingFang SC",system-ui,sans-serif';
+      const skillSum = got.length ? got[got.length - 1].text : '';
+      const skillShort = skillSum.length > 8 ? skillSum.slice(0, 7) + '…' : skillSum;
+      c.fillText(`技 ${got.length}/4${skillShort ? ' · ' + skillShort : ''}`, r.x + 136, r.y + 174);
+      c.fillStyle = '#b4c2d6';
+      if (next) {
+        const nt = next.text.length > 9 ? next.text.slice(0, 8) + '…' : next.text;
+        c.font = '600 16px "PingFang SC",system-ui,sans-serif';
+        c.fillText(`下项 ${nt}（${SKILL_COST[got.length]}点）`, r.x + 136, r.y + 196);
+      } else {
+        c.fillText('技能已满', r.x + 136, r.y + 196);
+      }
 
       c.textAlign = 'right';
-      c.font = '800 13px "PingFang SC",system-ui,sans-serif';
-      c.fillStyle = 'rgba(255,224,138,0.75)';
+      c.font = '800 18px "PingFang SC",system-ui,sans-serif';
+      c.fillStyle = 'rgba(255,224,138,0.9)';
       c.fillText('详情 ›', r.x + r.w - 14, r.y + r.h - 18);
     }
 
@@ -3054,9 +3167,9 @@
     c.stroke();
     c.textAlign = 'center';
     c.textBaseline = 'middle';
-    c.font = '700 16px "PingFang SC",system-ui,sans-serif';
+    c.font = '700 24px "PingFang SC",system-ui,sans-serif';
     c.fillStyle = '#ffc98a';
-    c.fillText('重置强化点（全额退回）', RESET_BTN.x + RESET_BTN.w / 2, RESET_BTN.y + RESET_BTN.h / 2);
+    c.fillText('重置强化点', RESET_BTN.x + RESET_BTN.w / 2, RESET_BTN.y + RESET_BTN.h / 2);
     c.textBaseline = 'alphabetic';
   }
 
@@ -3094,9 +3207,9 @@
     c.font = '900 40px "PingFang SC","Microsoft YaHei",system-ui,sans-serif';
     c.fillStyle = '#eef4ff';
     c.fillText(locked ? '？？？' : k.name, 54, 152);
-    c.font = '600 17px "PingFang SC",system-ui,sans-serif';
-    c.fillStyle = 'rgba(170,195,230,0.8)';
-    c.fillText(locked ? `第 ${k.unlock} 关解锁` : `${k.role} · ${k.skill} · 点 ${totalPointsOf(i)}/${attrCap()} · 可合 ${maxStarOf(i)} 星`, 54, 186);
+    c.font = '600 20px "PingFang SC",system-ui,sans-serif';
+    c.fillStyle = '#c8d4e8';
+    c.fillText(locked ? `第 ${k.unlock} 关解锁` : `${k.role} · 点 ${totalPointsOf(i)}/${attrCap()} · 合${maxStarOf(i)}星`, 54, 186);
 
     // 立绘位
     rr(c, 54, 212, 240, 320, 18);
@@ -3116,9 +3229,9 @@
 
     // 说明
     c.textAlign = 'left';
-    c.font = '600 17px "PingFang SC","Microsoft YaHei",system-ui,sans-serif';
-    c.fillStyle = 'rgba(220,235,255,0.9)';
-    wrapText(c, locked ? '还没解锁。' : k.desc, 318, 236, 340, 30, 5);
+    c.font = '600 20px "PingFang SC","Microsoft YaHei",system-ui,sans-serif';
+    c.fillStyle = '#dbe8ff';
+    wrapText(c, locked ? '还没解锁。' : k.desc, 318, 236, 340, 26, 4);
 
     // 属性表
     c.font = '800 20px "PingFang SC",system-ui,sans-serif';
@@ -3131,10 +3244,10 @@
       const row = Math.floor(n / 2);
       const x = 54 + col * 306;
       const y = 596 + row * 40;
-      c.font = '600 15px "PingFang SC",system-ui,sans-serif';
-      c.fillStyle = 'rgba(160,185,220,0.75)';
+      c.font = '600 20px "PingFang SC",system-ui,sans-serif';
+      c.fillStyle = '#b4c2d6';
       c.fillText(cells[n][0], x, y);
-      c.font = '800 20px "PingFang SC",system-ui,sans-serif';
+      c.font = '800 24px "PingFang SC",system-ui,sans-serif';
       c.fillStyle = '#eef4ff';
       c.fillText(String(cells[n][1]), x + 72, y);
     }
@@ -3150,9 +3263,9 @@
     c.font = '800 19px "PingFang SC",system-ui,sans-serif';
     c.fillStyle = k.color;
     c.fillText(k.skill, 72, 840);
-    c.font = '600 14px "PingFang SC",system-ui,sans-serif';
-    c.fillStyle = 'rgba(190,210,240,0.8)';
-    c.fillText(`本体特性：${kindTrait(k)}`, 72, 868);
+    c.font = '600 20px "PingFang SC",system-ui,sans-serif';
+    c.fillStyle = '#c8d4e8';
+    c.fillText(`特性：${kindTrait(k)}`, 72, 868);
 
     const nodes = MASTERY[k.id] || [];
     const gotSkills = locked ? 0 : skillCount(i);
@@ -3169,13 +3282,14 @@
       c.stroke();
       c.textAlign = 'left';
       c.font = '800 18px "PingFang SC",system-ui,sans-serif';
-      c.fillStyle = isGot ? '#8ff0b0' : 'rgba(160,185,220,0.6)';
+      c.fillStyle = isGot ? '#8ff0b0' : '#a9b7cc';
       c.fillText(`技能 ${n + 1}`, 72, y + 30);
-      c.font = '600 17px "PingFang SC",system-ui,sans-serif';
-      c.fillStyle = isGot ? '#eef4ff' : isNext ? 'rgba(230,240,255,0.9)' : 'rgba(190,210,240,0.45)';
-      c.fillText(node.text, 162, y + 30);
+      c.font = '600 20px "PingFang SC",system-ui,sans-serif';
+      c.fillStyle = isGot ? '#eef4ff' : isNext ? 'rgba(230,240,255,0.95)' : '#8f9db4';
+      const nodeTxt = node.text.length > 14 ? node.text.slice(0, 13) + '…' : node.text;
+      c.fillText(nodeTxt, 162, y + 30);
       c.textAlign = 'right';
-      c.font = '700 15px "PingFang SC",system-ui,sans-serif';
+      c.font = '700 20px "PingFang SC",system-ui,sans-serif';
       if (isGot) {
         c.fillStyle = 'rgba(143,240,176,0.85)';
         c.fillText('已解锁', 646, y + 30);
@@ -3183,8 +3297,8 @@
         c.fillStyle = 'rgba(255,224,138,0.95)';
         c.fillText(`花 ${SKILL_COST[n]} 点`, 646, y + 30);
       } else {
-        c.fillStyle = 'rgba(150,175,215,0.4)';
-        c.fillText('先点上一个', 646, y + 30);
+        c.fillStyle = '#8f9db4';
+        c.fillText('需前置', 646, y + 30);
       }
     }
 
@@ -3208,28 +3322,28 @@
       c.stroke();
       c.textAlign = 'center';
       c.textBaseline = 'middle';
-      c.font = '800 20px "PingFang SC","Microsoft YaHei",system-ui,sans-serif';
-      c.fillStyle = can ? '#8ff0b0' : 'rgba(190,210,240,0.6)';
-      c.fillText(`${ATTR_NAME[stat]} +${cur}`, r.x + r.w / 2, r.y + 32);
-      c.font = '600 14px "PingFang SC",system-ui,sans-serif';
-      c.fillStyle = 'rgba(190,210,240,0.7)';
+      c.font = '800 24px "PingFang SC","Microsoft YaHei",system-ui,sans-serif';
+      c.fillStyle = can ? '#8ff0b0' : '#b4c2d6';
+      c.fillText(`${ATTR_NAME[stat]} +${cur}`, r.x + r.w / 2, r.y + 34);
+      c.font = '600 20px "PingFang SC",system-ui,sans-serif';
+      c.fillStyle = '#c8d4e8';
       const per = stat === 'def' ? `+${Math.round(DEF_PCT * 100)}%/点` : `+${Math.round(ATTR_PCT[stat] * 100)}%/点`;
-      c.fillText(per, r.x + r.w / 2, r.y + 58);
-      c.fillStyle = can ? 'rgba(143,240,176,0.9)' : 'rgba(160,190,230,0.5)';
-      c.fillText(full ? '已满' : `已点 ${cur}/${maxEach}`, r.x + r.w / 2, r.y + 82);
+      c.fillText(per, r.x + r.w / 2, r.y + 62);
+      c.fillStyle = can ? 'rgba(143,240,176,0.9)' : '#a9b7cc';
+      c.fillText(full ? '已满' : `${cur}/${maxEach}`, r.x + r.w / 2, r.y + 88);
       if (!locked && !atCap && !full && SAVE.pts < 1) {
-        c.fillStyle = 'rgba(255,160,120,0.8)';
-        c.font = '700 13px "PingFang SC",system-ui,sans-serif';
-        c.fillText('强化点不够', r.x + r.w / 2, r.y + 102);
+        c.fillStyle = 'rgba(255,160,120,0.9)';
+        c.font = '700 20px "PingFang SC",system-ui,sans-serif';
+        c.fillText('点不够', r.x + r.w / 2, r.y + 108);
       }
     }
 
     c.textAlign = 'center';
-    c.font = '600 16px "PingFang SC",system-ui,sans-serif';
-    c.fillStyle = 'rgba(160,190,230,0.6)';
+    c.font = '600 20px "PingFang SC",system-ui,sans-serif';
+    c.fillStyle = '#a9b7cc';
     const capTip = atCap
-      ? `已通关 ${cleared}/${TUNE.stages} 关 · 再通关 1 关，单兵上限提升`
-      : `总点 ${total}/${cap} · 剩 ${SAVE.pts} 强化点 · 1 点 = 1 级`;
+      ? `通关 ${cleared}/${TUNE.stages} · 再通 1 关提升上限`
+      : `总点 ${total}/${cap} · 剩 ${SAVE.pts} 点`;
     c.fillText(capTip, W / 2, 1374);
   }
 

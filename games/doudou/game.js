@@ -18,7 +18,7 @@
   // 守桥玩家立牌（Cursor 出图，2026-11-25；规范见 docs/主线立牌方案.md 第五节）
   const PLAYER_ART = {
     src: 'assets/whale-back.png',
-    h: 150,          // 画布上的立牌高度（旧火柴人约 130）
+    h: 150,          // 画布上的立牌高度（2026-12-07 由 150 放大，角色更有存在感）
     ratio: 0.75,     // 图宽/高（576×768）
     footRel: 0.877,  // 脚底在图高里的比例
     muzzleRel: { x: 0.88, y: 0.174 }, // 枪口在图宽/图高里的比例
@@ -186,7 +186,7 @@
   const enemyArt = { ready: false, grunt: null, boss: null };
   if (typeof Image === 'function') {
     bgArt.onload = () => { bgArt.ready = true; };
-    bgArt.src = 'assets/bridge-bg.png';
+    bgArt.src = 'assets/bridge-bg.jpg';
 
     let enemyLoaded = 0;
     const enemyDone = () => { if (++enemyLoaded === 2) enemyArt.ready = true; };
@@ -1102,7 +1102,7 @@
   }
 
   function drawGround() {
-    // 背景贴图（bridge-bg.png 720×1600）：桥面 + 深渊一体
+    // 背景贴图（bridge-bg.jpg 720×1600）：桥面 + 深渊一体
     if (bgArt.ready) {
       ctx.drawImage(bgArt, 0, 0, W, H);
       return;

@@ -34,6 +34,8 @@
 | 输入（触摸 / 鼠标 / 键盘） | `startDrag` `game.js:1822`、`moveDrag` `game.js:1838`、`endDrag` `game.js:1844`、`moveToClientX` `game.js:1813`；键盘 `game.js:1791` |
 | HUD / 结算 / 存档 / 音效 | `syncHud`（`game.js:308`）、`syncBuffs`（`game.js:1711`）、`win` `game.js:988` / `lose` `game.js:1002`、暂停 `game.js:206`；**存档和音效都没有**（无 localStorage、无 WebAudio） |
 
+- 守桥玩家立牌 `PLAYER_ART`（`game.js:19`）：`h` **固定 150**；`muzzleRel` 直接决定子弹出生点，改 `h` 会把枪口整体抬高/降低——实测 `h=190` 时子弹越过下方卡牌，4 局平均伤害只剩 220（`h=150` 是 1680），别为了画面乱调高度。
+
 ## 数值都在哪（BAL，`game.js:37`）
 | 字段 | 值 | 字段 | 值 |
 |---|---|---|---|
@@ -169,3 +171,11 @@ v3（等级点）/ v2 / v1 和旧 key `doudou.squad.lv` / `doudou.squad.stage` �
 - 渲染：单位血条在 `drawUnit` 末尾；敌人啃食前扑 + 抓痕在 `drawEnemy`。
 - 数值：`TUNE.unitHpStar / enemyAtk* / stageHpMul / stageAtkMul`；模拟器 `--tune` 可覆盖。
 - 医护不自奶：医生不回自己的血，否则一群医生会互相回成打不死的铁王八（模拟踩过）。
+
+**贴图（2026-12-07，Cursor 出图）**：
+- 守桥模式：`assets/bridge-bg.jpg`（720×1600，新透视桥 + 顶端传送门）、`assets/whale-back.png`、`assets/enemy.png` / `assets/boss.png`；`game.js:189` `bgArt.src` 加载，没加载好走程序化桥面。
+- 小队模式资源：`assets/units/<兵种id>.png`（10 张透明立牌，朝右、脚底贴底边）、`assets/enemies/{grunt,boss-minor,boss-major}.png`（朝左）、`assets/squad-bg.jpg`（720×960，只铺 0..`SPLIT_Y`）。
+- `squad.js` 顶部 `loadArt` / `unitArt` / `enemyArt` / `bgArt` 懒加载（相对 `squad.html`）；`drawArtSprite` 统一画贴图。
+- 回退：图没加载好、加载失败或 `typeof Image === 'undefined'` 时，`drawUnit` / `drawEnemy` / `drawBackground` 全部走原来的程序化分支（圆球 / 渐变背景），`squad-headless.js` 不受影响。
+- 立牌高度 `fh*1.12`、脚底对齐 `y + body*0.95`；敌人高度 `r*2.6`；影子按立牌宽度重算。受击/合成闪白用 `ctx.filter='brightness(2.4)'`，不再画白圆盘。
+- 改图只换 `assets/` 下的文件，代码不用动；换图后刷新 `squad.html` 即生效。

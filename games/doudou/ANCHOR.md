@@ -1,5 +1,5 @@
 # 守护豆豆 · 锚点表
-> 改这个游戏先读这一份。实测约 4800 行（含 CSS；旧文档写的 4150 已过时）。通用规则见根 AGENTS.md。
+> 改这个游戏先读这一份。`squad.js` 约 4132 行（2026-12-07 星级立绘后；旧文档的行数已过时）。通用规则见根 AGENTS.md。
 
 ## 一句话
 外星人从桥那头一排排压下来，豆豆自动开火、玩家只能左右拖；子弹打在「卡」上才算喂，桥头 9 血，8 波杂兵 + 第 9 波 BOSS。
@@ -7,7 +7,7 @@
 ## 文件在哪
 | 文件 | 行数 | 管什么 |
 |---|---|---|
-| `game.js` | 1912 | 全部玩法：BAL / 波次 / 卡片 / 子弹 / 渲染 / 输入 / 暂停 |
+| `game.js` | 1927 | 全部玩法：BAL / 波次 / 卡片 / 子弹 / 渲染 / 输入 / 暂停 |
 | `index.html` + `style.css` | 51 / 364 | DOM（`#game` `#pause` `#hpFill` `#buffs` `#over`）+ 720:1600 舞台、`touch-action`、HUD 样式 |
 | `headless.js` | 352 | 无渲染模拟器（假 DOM + 固定步长），`--bal` 覆盖 BAL |
 | `test-input.js` / `wave-time.js` / `win-time.js` | 123 / 57 / 35 | 真浏览器输入；每波耗时；胜负时长 |
@@ -177,8 +177,23 @@ v3（等级点）/ v2 / v1 和旧 key `doudou.squad.lv` / `doudou.squad.stage` �
 - 小队模式资源：`assets/units/<兵种id>.png`（10 张透明立牌，朝右、脚底贴底边）、`assets/enemies/{grunt,boss-minor,boss-major}.png`（朝左）、`assets/squad-bg.jpg`（720×960，只铺 0..`SPLIT_Y`）。
 - `squad.js` 顶部 `loadArt` / `unitArt` / `enemyArt` / `bgArt` 懒加载（相对 `squad.html`）；`drawArtSprite` 统一画贴图。
 - 回退：图没加载好、加载失败或 `typeof Image === 'undefined'` 时，`drawUnit` / `drawEnemy` / `drawBackground` 全部走原来的程序化分支（圆球 / 渐变背景），`squad-headless.js` 不受影响。
-- 脚底对齐 `y + body*0.95`；敌人高度 `r*2.6`；影子按立牌宽度重算。受击/合成闪白用 `ctx.filter='brightness(2.4)'`，不再画白圆盘。
-- **立牌尺寸统一（2026-12-07 二轮）**：`spriteH = CELL * 1.15 * spriteSc * (1 + (star-1)*0.03)`，**与占格 w/h 无关**；场上 `spriteSc=1`、待命位 `2.6`、面板 `2.2`、详情 `3.0`。2×2 只是框大，人物不再翻倍。
-- **开战收棋盘**：`render` 里 `drawGrid` 只在 `G.phase === 'prep'` 调用；`drawUnit` 的占格框也只在非 battle 画，战斗只留影子、立牌、角标、血条。
+- 脚底对齐 `y + CELL*0.28*sizeScale*sc`（有立牌时；无图仍走 `y + body*0.95`）；敌人高度 `r*3.4`；影子按立牌宽度重算。受击/合成闪白用 `ctx.filter` 亮度叠加，不再画白圆盘。
+- **立牌尺寸统一（2026-12-07 二轮 / 第四轮放大）**：`spriteH = CELL * 1.15 * (spriteSc === undefined ? sc * BATTLE_SPRITE_MUL : spriteSc) * (1 + (star-1)*0.045)`；`BATTLE_SPRITE_MUL=1.4`。**与占格 w/h 无关**：场上走默认（放大 1.4×）、待命位 `2.6`、面板 `2.2`、详情 `3.0`。2×2 只是框大，人物不再翻倍。
+- **开战收棋盘**：`render` 里 `drawGrid` 只在 `G.phase === 'prep'` 调用；`drawUnit` 的占格框也只在非 battle 画，战斗只留影子、立牌、血条/特效。
 - **待机动作**：准备阶段立牌呼吸/轻摆（`sin`，±0.012 rad、±1.2px），战斗降到 ±0.004 rad、±0.4px；`bare`（面板/详情）不动。
+- **第四轮：火力 / 体型 / 奔跑 / 星级外形（2026-12-07，Cursor 三卡）**：
+  - 火力：`fire()` 记 `u.recoilT=0.14`、`u.recoilAng`；`G.flashes`（枪口星形闪光，上限 32）、`G.shells`（黄铜弹壳，上限 48）、枪口烟（`G.bits`，`grav:-30`）；`drawUnit` 按后座反向位移（普通 5px、重炮 9px），影子不动；`drawFlashes` / `drawShells` 在 `render` 里画。**不整屏震屏、不整屏闪白**。
+  - 枪口：`muzzle = 立牌实际宽 * 0.46`（无图回退 `CELL*0.4*sizeScale`）；立牌放大后子弹仍从枪口出。
+  - 体型：`BATTLE_SPRITE_MUL=1.4`；敌人 `spriteH=r*3.4`，血条改到立牌头顶，碰撞半径 `e.r` 不变。
+  - 奔跑：`TUNE.speedBase=70`、`speedPerWave=2`；`updateEnemies` 累 `runT` + 脚后扬尘；`drawEnemy` 前倾 0.12rad、颠 5px、压扁拉伸、身后 3 条速度线；啃人保留原前扑。
+  - 星级：战斗**不画角标**；准备阶段角标在格子右下角、底边 5 星点。2★白蓝环、3★紫气、4★金气、5★金色滤镜 + 四向金边 + 火焰发冠 + 闪电；`ctx.filter` 不支持时退回金边/气焰。
+  - 调试：`window.__squadApi.step(dt)` 只给临时截图步进用，不参与正式 `frame()` 循环。
+  - 验证：`test-squad.js` 63/0；`squad-headless --runs 20 --max 2400` 19~20/20。**注意**：headless 默认 `--max 1200` 会把「5 关 15 波还没打完」误判成“卡住”，跑全量请带 `--max 2400`。
+- **星级额外立绘（2026-12-07 第五轮，Cursor 图生图）**：
+  - 每个兵种的额外立牌：`assets/units/<id>-elite.png`（3~4★ 精英甲）、`<id>-awakened.png`（5★ 觉醒形态），全部 560+12pad、透明底、朝右、脚底贴底。
+  - `unitArtTier(id, star)`：5★ 优先 awakened，其次 3★ elite，最后原图；`unitArt(id, star)` 按 tier 取图。图没加载好/不存在时**逐级回退**，headless 无 `Image` 时走原图。
+  - `drawUnit` 用 `variant`：awakened 时**不套 `STAR_TINT_5` 金色滤镜、不画火焰发冠/背焰/闪电**，只画兵种色地面椭圆 + 3 颗同色余烬；3★紫/4★金气焰保留；5★ 无觉醒图（回退原图）时才走旧的金色滤镜+发冠。
+  - `fire()` 的枪口按 `unitArt(k.id, u.star)` 的实际图宽算，换图后子弹仍从枪口出。
+  - 图集/对比图临时产物在 `tmp/art/stars/`（不提交）；最终只用 `assets/units/` 下 20 张。
+  - 顺手修：5 关全通后 `clearedCountOf=5` 会越界取 `ATTR_CAP_TABLE[5]`，养成面板显示「上限 undefined」；`attrCap()` 改为封顶取最后一项（20）。
 - 改图只换 `assets/` 下的文件，代码不用动；换图后刷新 `squad.html` 即生效。

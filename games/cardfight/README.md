@@ -15,8 +15,13 @@
 | `heroes.js` | 英雄池数据：品质、等级、装备、解锁关卡 |
 | `levels.js` | 20 关的敌人排布与成长倍率 |
 | `economy.js` | 金币与英雄等级：战斗给金币，升级只花金币 |
-| `theme.css` | 品质配色变量与通用品质样式 |
+| `theme.css` | 品质配色变量、通用品质样式、`:focus-visible` / 横屏遮罩样式 |
+| `ui-qol.js` | 四页共用：竖屏提示、页面淡入、减动效查询 |
+| `sfx.js` | 程序化 WebAudio 音效、`#btnMute`、静音持久化 |
+| `assets/scenes/` | 4 张章节场景（`trial/moss/lava/cliff.webp`） |
+| `assets/cutins/` | 3 张技能 cut-in（`dajian/aurora/yueguang.webp`） |
 | `combat.js` | 战斗规则：前后排、普攻、打后排/打一排、怒气队列 |
+| `test-combat.js` / `test-pages.js` / `test-formation.js` / `test-economy.js` / `test-scenes.js` / `test-sfx.js` | 规则、页面静态、站位存档、金币等级、场景素材、音效自检 |
 
 ## 品质配色（严格按档位）
 
@@ -165,11 +170,36 @@
 - 普通攻击只切朝右的帧；怒气会把立绘切到技能帧再切回 idle
 - 还没做：等级 / 星级 / 品质成长、掉落与奖励、英雄名册扩充（只有 3 个英雄有战斗 6 头身素材）
 
+## 2026-12-07 质量 / UX 优化
+
+- 修 `heroes.html` 缺 `levels.js` 导致的进度 TypeError；战斗页删掉已取消的详情层残留。
+- 布阵拖拽补 `pointerId / setPointerCapture / pointercancel`，并支持「点选落位」、最近格高亮、Esc 关闭。
+- 关卡卡补章节 / 敌方构成 / 金币奖励与键盘操作；战斗页补入场横幅、震屏、击杀闪白、结算统计、Space/1-3/A/R/Esc 快捷键。
+- 英雄详情补双缓冲立绘淡入、预加载、满级/升级反馈；英雄池补键盘与锁定提示。
+- 倍速时动画与计时按 `--spd` 同步缩放；四页补横屏提示、`:focus-visible`、`prefers-reduced-motion`。
+- 新增 `test-pages.js`、`test-formation.js`、`test-economy.js`，与 `test-combat.js` 一起跑。
+
+## 2026-12-07 V2：场景 / 立牌 / 战斗 / 音效
+
+- 4 章场景：`trial / moss / lava / cliff`；战斗页 `#scene` 背景 + 雾/光/粒子/暗角；关卡页按选中章节换底图。
+- 立牌放大到约 186px，加呼吸/入场/受击，名牌下加怒气条。
+- 怒气技能全屏 16:9 cut-in（紫垣/极光/银翎），带名字与技能名；reduced-motion 跳过。
+- 普攻斩击、命中火花、击杀闪白、场景震屏；结算卡用当前场景压暗。
+- `sfx.js` 程序化音效：点击/攻击/受击/暴击/技能/治疗/怒气/胜利/失败/回合；`#btnMute` 静音持久化。
+- 新增 `test-scenes.js`、`test-sfx.js`；素材说明在 `assets/README.md`。
+
 ## 测试
 
 ```bat
 node games/cardfight/test-combat.js
+node games/cardfight/test-pages.js
+node games/cardfight/test-formation.js
+node games/cardfight/test-economy.js
+node games/cardfight/test-scenes.js
+node games/cardfight/test-sfx.js
 ```
+
+`test-pages` 检查四页脚本顺序、必需提供者、getElementById 对应的 id、残留文案与语法；`test-formation` 覆盖站位几何、阵容 sanitize 和进度存档；`test-economy` 覆盖金币、等级、升级和账号等级；`test-scenes` 检查章节/素材/大小；`test-sfx` 检查 API、静音持久化和无 AudioContext 降级。
 
 ## 下一步
 

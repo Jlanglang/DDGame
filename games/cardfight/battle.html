@@ -2,8 +2,9 @@
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>卡牌战斗 · 战斗</title>
+<link rel="stylesheet" href="theme.css">
 <style>
   * { box-sizing: border-box; }
   html, body {
@@ -15,6 +16,8 @@
     font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
     user-select: none;
     -webkit-user-select: none;
+    overscroll-behavior: none;
+    touch-action: none;
   }
   #stage {
     position: absolute;
@@ -26,6 +29,8 @@
     transform-origin: center center;
     background: #1a1220;
     box-shadow: 0 0 80px rgba(0, 0, 0, 0.85);
+    touch-action: none;
+    --spd: 1;
   }
   #bg {
     position: absolute;
@@ -33,6 +38,73 @@
     width: 100%;
     height: 100%;
     display: block;
+    transition: opacity 0.65s ease;
+  }
+  #stage.scene-ready #bg { opacity: 0; pointer-events: none; }
+
+  /* ---------- 场景层 ---------- */
+  .layer-scene { z-index: 0; overflow: hidden; pointer-events: none; }
+  #sceneBg {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: center center;
+    transform-origin: center center;
+    animation: sceneBreath 20s ease-in-out infinite;
+  }
+  @keyframes sceneBreath {
+    0%, 100% { transform: scale(1.02) translate(0, 0); }
+    50% { transform: scale(1.05) translate(-6px, -4px); }
+  }
+  .scene-fog {
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(180deg, rgba(8, 6, 12, 0.15) 0%, transparent 35%, rgba(20, 12, 8, 0.35) 100%);
+    pointer-events: none;
+  }
+  .scene-rays {
+    position: absolute;
+    inset: 0;
+    opacity: 0.28;
+    background: linear-gradient(118deg, transparent 40%, rgba(255, 220, 160, 0.12) 50%, transparent 60%);
+    pointer-events: none;
+  }
+  .scene-particles {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    pointer-events: none;
+  }
+  .scene-particles i {
+    position: absolute;
+    width: 4px;
+    height: 4px;
+    border-radius: 50%;
+    opacity: 0;
+    animation: sceneParticle 6s ease-in-out infinite;
+  }
+  @keyframes sceneParticle {
+    0%, 100% { opacity: 0; transform: translateY(0); }
+    20% { opacity: 0.85; }
+    80% { opacity: 0.35; }
+    100% { opacity: 0; transform: translateY(-48px); }
+  }
+  #stage[data-scene="trial"] .scene-particles i { background: rgba(255, 210, 120, 0.75); box-shadow: 0 0 6px rgba(255, 200, 100, 0.5); }
+  #stage[data-scene="moss"] .scene-particles i { background: rgba(120, 230, 200, 0.7); box-shadow: 0 0 6px rgba(80, 200, 180, 0.45); }
+  #stage[data-scene="lava"] .scene-particles i { background: rgba(255, 140, 70, 0.8); box-shadow: 0 0 6px rgba(255, 100, 40, 0.5); }
+  #stage[data-scene="cliff"] .scene-particles i { background: rgba(140, 180, 255, 0.75); box-shadow: 0 0 6px rgba(100, 150, 255, 0.45); }
+  /* 立牌照场景调色：同一套立牌，暖黄昏/冷月光/熔岩橙/月夜蓝各不相同 */
+  #stage[data-scene="trial"] .unit .portrait { filter: sepia(0.16) saturate(1.04) brightness(0.97) contrast(1.02); }
+  #stage[data-scene="moss"] .unit .portrait { filter: saturate(0.8) brightness(0.93) hue-rotate(8deg); }
+  #stage[data-scene="lava"] .unit .portrait { filter: sepia(0.14) saturate(1.06) brightness(0.94) contrast(1.03); }
+  #stage[data-scene="cliff"] .unit .portrait { filter: saturate(0.86) brightness(0.9) hue-rotate(4deg); }
+  .scene-vignette {
+    position: absolute;
+    inset: 0;
+    background: radial-gradient(ellipse at center, transparent 42%, rgba(4, 2, 8, 0.55) 100%);
+    pointer-events: none;
   }
   #units, #fx, #hud {
     position: absolute;
@@ -71,6 +143,7 @@
     border-style: dashed;
     color: rgba(160, 190, 230, 0.35);
     background: transparent;
+    opacity: 0;
   }
 
   .unit {
@@ -78,52 +151,83 @@
     left: 0;
     bottom: 0;
     height: 400px;
-    display: flex;            /* 立绘贴底：透视缩放只改 img 高度，名牌仍钉在 120 线上 */
+    --bs: 1.55;
+    display: flex;
     align-items: flex-end;
     transform: translateX(-50%);
     pointer-events: auto;
     cursor: pointer;
     transition: filter 0.15s, opacity 0.2s;
-    filter: drop-shadow(0 14px 16px rgba(0, 0, 0, 0.5));
   }
+  .unit .portrait {
+    position: relative;
+    height: 100%;
+    display: flex;
+    align-items: flex-end;
+    transform-origin: center bottom;
+    animation: unitBreath 3.2s ease-in-out infinite;
+    /* 场景光照统一：立牌跟着场景的冷暖走，别像贴纸一样发蓝 */
+    transition: filter 0.4s ease;
+  }
+  /* 呼吸只做纵向微缩放，脚底锚住；原来带 translateY 会让人整体上下漂 */
+  @keyframes unitBreath {
+    0%, 100% { transform: scaleY(1); }
+    50% { transform: scaleY(1.012); }
+  }
+  .unit.attacking .portrait,
+  .unit.hit .portrait { animation: none; }
   .unit img {
     height: 100%;
     width: auto;
     display: block;
     transform-origin: center bottom;
-    transition: transform 0.16s;
     -webkit-mask-image: linear-gradient(to bottom, #000 98.5%, transparent 100%);
     mask-image: linear-gradient(to bottom, #000 98.5%, transparent 100%);
   }
-  .unit.flip img { transform: scaleX(-1); }
+  .unit.enter-p { animation: enterFromLeft calc(0.35s / var(--spd, 1)) ease-out forwards; }
+  .unit.enter-e { animation: enterFromRight calc(0.35s / var(--spd, 1)) ease-out forwards; }
+  @keyframes enterFromLeft {
+    from { opacity: 0; transform: translateX(calc(-50% - 42px)); }
+    to { opacity: 1; transform: translateX(-50%); }
+  }
+  @keyframes enterFromRight {
+    from { opacity: 0; transform: translateX(calc(-50% + 42px)); }
+    to { opacity: 1; transform: translateX(-50%); }
+  }
+  /* 接地影：紧贴脚底的椭圆，外缘快速淡出，尺寸跟着透视走 */
   .unit::after {
     content: "";
     position: absolute;
     left: 50%;
-    bottom: -8px;
-    width: calc(70% * var(--s, 1));
-    height: calc(22px * var(--s, 1));
+    bottom: calc(-5px * var(--s, 1));
+    width: calc(84% * var(--s, 1));
+    height: calc(30px * var(--s, 1));
     transform: translateX(-50%);
     border-radius: 50%;
-    background: radial-gradient(ellipse, rgba(0, 0, 0, 0.55), rgba(0, 0, 0, 0));
+    background: radial-gradient(ellipse at 50% 46%,
+      rgba(0, 0, 0, 0.62) 0%,
+      rgba(0, 0, 0, 0.4) 38%,
+      rgba(0, 0, 0, 0.14) 62%,
+      rgba(0, 0, 0, 0) 74%);
+    filter: blur(2px);
     z-index: -1;
   }
   .unit .plate {
     position: absolute;
     left: 50%;
-    bottom: calc(100% + 3px);
-    width: 82px;
+    bottom: calc(100% + calc(3px * var(--bs, 1)));
+    width: calc(82px * var(--bs, 1));
     transform: translateX(-50%);
-    padding: 2px 5px 3px;
-    border-radius: 5px;
+    padding: calc(2px * var(--bs, 1)) calc(5px * var(--bs, 1)) calc(3px * var(--bs, 1));
+    border-radius: calc(5px * var(--bs, 1));
     background: linear-gradient(180deg, rgba(24, 18, 24, 0.92), rgba(12, 9, 12, 0.88));
     border: 1px solid rgba(206, 166, 104, 0.55);
     box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
     text-align: center;
   }
-  .unit.back .plate { width: 76px; }
+  .unit.back .plate { width: calc(76px * var(--bs, 1)); }
   .unit .nm {
-    font-size: 8px;
+    font-size: calc(8px * var(--bs, 1));
     font-weight: 700;
     letter-spacing: 0.02em;
     color: #f1dfc2;
@@ -143,29 +247,11 @@
     line-height: 8px;
     vertical-align: 1px;
   }
-  .unit .info {
-    position: absolute;
-    right: 5px;
-    top: 5px;
-    z-index: 3;
-    width: 17px;
-    height: 17px;
-    border-radius: 50%;
-    border: 1px solid rgba(214, 176, 112, 0.45);
-    background: rgba(20, 14, 12, 0.8);
-    color: #d8c09a;
-    font-size: 10px;
-    font-weight: 700;
-    line-height: 1;
-    padding: 0;
-    pointer-events: auto;
-  }
-  .unit .info:hover { color: #ffd166; border-color: #ffd166; }
   .unit.enemy .nm { color: #ffcfc2; }
   .unit .hpbar {
     position: relative;
-    height: 4px;
-    margin-top: 2px;
+    height: calc(4px * var(--bs, 1));
+    margin-top: calc(2px * var(--bs, 1));
     border-radius: 2px;
     background: #2a1c1c;
     overflow: hidden;
@@ -179,27 +265,24 @@
     transition: width 0.25s;
   }
   .unit.enemy .hpbar i { background: linear-gradient(90deg, #ff9a7a, #d64a3e); }
-  .unit .hptxt {
-    margin-top: 1px;
-    font-size: 8px;
-    color: #cdbb9f;
-    font-variant-numeric: tabular-nums;
-  }
-  .unit .ragebar {
-    height: 3px;
-    margin-top: 3px;
+  .unit .rage-bar {
+    position: relative;
+    height: calc(3px * var(--bs, 1));
+    margin-top: calc(2px * var(--bs, 1));
     border-radius: 2px;
-    background: rgba(255, 255, 255, 0.1);
+    background: #1a1420;
     overflow: hidden;
+    border: 1px solid rgba(255, 200, 120, 0.12);
   }
-  .unit .ragebar i {
+  .unit .rage-bar i {
     display: block;
     height: 100%;
-    width: 0%;
-    background: linear-gradient(90deg, #ffd166, #ff8f5a);
-    transition: width 0.2s;
+    width: 0;
+    background: linear-gradient(90deg, #c97a3a, #ffd166, #fff0c0);
+    transition: width 0.25s;
+    box-shadow: 0 0 6px rgba(255, 200, 80, 0.45);
   }
-  .unit.ready .ragebar i { box-shadow: 0 0 8px #ffd166; }
+  .unit.enemy .rage-bar i { background: linear-gradient(90deg, #8a3030, #e85a4a, #ffb0a0); }
   .unit.sel .plate {
     border-color: #ffd166;
     box-shadow: 0 0 0 1px rgba(255, 209, 102, 0.45), 0 0 22px rgba(255, 209, 102, 0.35);
@@ -215,8 +298,114 @@
     pointer-events: none;
   }
   .unit.dead .plate { border-color: rgba(120, 105, 95, 0.4); }
-  .unit.hit img { transform: scaleX(-1) translateX(6px); }
-  .unit:not(.flip).hit img { transform: translateX(6px); }
+  .unit .slash {
+    position: absolute;
+    left: 50%;
+    bottom: 45%;
+    width: calc(56px * var(--bs, 1));
+    height: calc(56px * var(--bs, 1));
+    margin-left: calc(-28px * var(--bs, 1));
+    border: 3px solid transparent;
+    border-top-color: rgba(255, 248, 220, 0.95);
+    border-right-color: rgba(255, 210, 120, 0.55);
+    border-radius: 50%;
+    transform: rotate(var(--slash-rot, -35deg));
+    animation: slashOut calc(0.3s / var(--spd, 1)) ease-out forwards;
+    pointer-events: none;
+    z-index: 3;
+    filter: drop-shadow(0 0 8px rgba(255, 220, 140, 0.8));
+  }
+  @keyframes slashOut {
+    0% { opacity: 0; transform: rotate(var(--slash-rot, -35deg)) scale(0.4); }
+    35% { opacity: 1; }
+    100% { opacity: 0; transform: rotate(var(--slash-rot, -35deg)) scale(1.15) translate(12px, -8px); }
+  }
+  .unit .spark {
+    position: absolute;
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: #ffe8b0;
+    box-shadow: 0 0 6px rgba(255, 180, 80, 0.9);
+    animation: sparkFly calc(0.26s / var(--spd, 1)) ease-out forwards;
+    pointer-events: none;
+    z-index: 4;
+  }
+  @keyframes sparkFly {
+    0% { opacity: 1; transform: translate(0, 0) scale(1); }
+    100% { opacity: 0; transform: translate(var(--sx, 12px), var(--sy, -14px)) scale(0.3); }
+  }
+
+  #flash {
+    position: absolute;
+    inset: 0;
+    z-index: 7;
+    pointer-events: none;
+    opacity: 0;
+    background: radial-gradient(circle at 50% 45%, rgba(255, 248, 220, 0.35), transparent 68%);
+  }
+  #flash.on {
+    animation: flashPulse calc(0.12s / var(--spd, 1)) ease-out;
+  }
+  @keyframes flashPulse {
+    0% { opacity: 0; }
+    30% { opacity: 0.55; }
+    100% { opacity: 0; }
+  }
+  #flash.gold { background: radial-gradient(circle at 50% 40%, rgba(255, 220, 140, 0.42), transparent 70%); }
+
+  #cutin {
+    position: absolute;
+    inset: 0;
+    z-index: 32;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    pointer-events: none;
+    background: rgba(4, 2, 8, 0.45);
+    animation: cutinIn calc(0.12s / var(--spd, 1)) ease-out;
+  }
+  #cutin[hidden] { display: none !important; }
+  #cutin.fade-out { animation: cutinOut calc(0.2s / var(--spd, 1)) ease-in forwards; }
+  @keyframes cutinIn {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+  @keyframes cutinOut {
+    to { opacity: 0; }
+  }
+  #cutinImg {
+    max-width: 92%;
+    max-height: 78%;
+    object-fit: contain;
+    filter: drop-shadow(0 12px 40px rgba(0, 0, 0, 0.65));
+  }
+  #cutin .cutin-name {
+    position: absolute;
+    left: 8%;
+    bottom: 18%;
+    font-size: 28px;
+    font-weight: 900;
+    letter-spacing: 0.15em;
+    color: #fff5e0;
+    text-shadow: 0 4px 20px rgba(0, 0, 0, 0.8), 0 0 24px rgba(255, 200, 100, 0.5);
+  }
+  #cutin .cutin-skill {
+    position: absolute;
+    right: 8%;
+    bottom: 14%;
+    font-size: 18px;
+    font-weight: 800;
+    letter-spacing: 0.22em;
+    color: #ffd166;
+    text-shadow: 0 2px 12px rgba(0, 0, 0, 0.75);
+  }
+
+  .impact.kill {
+    width: 160px !important;
+    height: 160px !important;
+    background: radial-gradient(circle, rgba(255, 255, 240, 0.95), rgba(255, 160, 80, 0.5) 40%, transparent 72%);
+  }
 
   /* ---------- 顶栏 ---------- */
   .top {
@@ -310,7 +499,7 @@
     color: inherit;
     cursor: pointer;
   }
-  .speed, .status-btn {
+  .speed {
     pointer-events: auto;
     height: 32px;
     padding: 0 12px;
@@ -403,21 +592,8 @@
   .layer-field { z-index: 4; pointer-events: none; }
   .layer-fx { z-index: 6; pointer-events: none; overflow: hidden; }
   .layer-hud { z-index: 8; pointer-events: none; }
-  .layer-detail { z-index: 30; pointer-events: auto; display: flex; align-items: center; justify-content: center; }
-  .layer-detail[hidden] { display: none; }
 
   /* ---------- 怒气就绪 ---------- */
-  .unit .rtag {
-    display: none;
-    margin-top: 1px;
-    font-size: 7px;
-    letter-spacing: 0.08em;
-    color: #ffd166;
-    text-align: center;
-    white-space: nowrap;
-    text-shadow: 0 0 8px rgba(255, 209, 102, 0.65);
-  }
-  .unit.ready .rtag { display: block; animation: readyBlink 1.1s ease-in-out infinite; }
   .unit.ready .plate {
     border-color: rgba(255, 209, 102, 0.9);
     box-shadow: 0 0 0 1px rgba(255, 209, 102, 0.35), 0 0 24px rgba(255, 209, 102, 0.4);
@@ -438,28 +614,19 @@
   }
   .unit.guard img { filter: drop-shadow(0 0 13px rgba(130, 195, 255, 0.75)); }
   .unit.guard .plate { border-color: rgba(130, 195, 255, 0.65); }
-  @keyframes readyBlink {
-    0%, 100% { opacity: 0.65; }
-    50% { opacity: 1; }
-  }
   @keyframes readyRing {
     0% { transform: translateX(-50%) scale(0.85); opacity: 0.9; }
     100% { transform: translateX(-50%) scale(1.15); opacity: 0; }
   }
 
   /* ---------- 攻击 / 受击 / 飘字 ---------- */
-  .unit.attacking img { animation: lunge 0.3s ease; }
-  .unit.flip.attacking img { animation-name: lungeFlip; }
+  .unit.attacking img { animation: lunge calc(0.3s / var(--spd, 1)) ease; }
   @keyframes lunge {
     0%, 100% { transform: translate(0, 0); }
     45% { transform: translate(var(--dx, 18px), var(--dy, -8px)) scale(1.025); }
   }
-  @keyframes lungeFlip {
-    0%, 100% { transform: scaleX(-1) translate(0, 0); }
-    45% { transform: scaleX(-1) translate(var(--dx, 18px), var(--dy, -8px)) scale(1.025); }
-  }
   .unit.hit img { filter: brightness(2.2) saturate(0.7); }
-  .unit.hit { animation: hitShake 0.22s linear; }
+  .unit.hit { animation: hitShake calc(0.22s / var(--spd, 1)) linear; }
   @keyframes hitShake {
     0%, 100% { margin-left: 0; }
     25% { margin-left: -5px; }
@@ -474,7 +641,7 @@
     font-weight: 900;
     letter-spacing: 0.02em;
     text-shadow: 0 2px 4px #000, 0 0 12px rgba(255, 180, 80, 0.6);
-    animation: dmgFloat 0.75s ease-out forwards;
+    animation: dmgFloat calc(0.75s / var(--spd, 1)) ease-out forwards;
     pointer-events: none;
   }
   .dmg.crit { color: #ff9a8a; font-size: 30px; }
@@ -491,7 +658,7 @@
     transform: translate(-50%, -50%);
     border-radius: 50%;
     background: radial-gradient(circle, rgba(255, 235, 180, 0.9), rgba(255, 140, 70, 0.4) 45%, transparent 70%);
-    animation: impactOut 0.4s ease-out forwards;
+    animation: impactOut calc(0.4s / var(--spd, 1)) ease-out forwards;
     pointer-events: none;
   }
   .impact.heal {
@@ -509,7 +676,7 @@
     background: linear-gradient(90deg, rgba(255, 245, 200, 0), rgba(255, 225, 140, 0.95), rgba(255, 150, 80, 0.2));
     border-radius: 999px;
     filter: blur(1px);
-    animation: beamOut 0.38s ease-out forwards;
+    animation: beamOut calc(0.38s / var(--spd, 1)) ease-out forwards;
     pointer-events: none;
   }
   @keyframes beamOut {
@@ -530,7 +697,7 @@
     font-size: 12px;
     letter-spacing: 0.06em;
     white-space: nowrap;
-    animation: toastIn 0.2s ease-out;
+    animation: toastIn calc(0.2s / var(--spd, 1)) ease-out;
     pointer-events: none;
   }
   @keyframes toastIn {
@@ -551,7 +718,7 @@
     font-weight: 800;
     letter-spacing: 0.22em;
     text-shadow: 0 0 18px rgba(255, 190, 90, 0.65);
-    animation: bannerOut 0.9s ease-out forwards;
+    animation: bannerOut calc(0.9s / var(--spd, 1)) ease-out forwards;
     pointer-events: none;
     white-space: nowrap;
   }
@@ -562,141 +729,82 @@
     100% { opacity: 0; transform: translate(-50%, -58%) scaleX(1.04); }
   }
 
-  /* ---------- 详情 / 装备 / 道具层 ---------- */
-  .detail-mask {
+  #stage.shake { animation: stageShake calc(0.2s / var(--spd, 1)) ease-out; }
+  @keyframes stageShake {
+    0%, 100% { transform: translate(-50%, -50%) scale(var(--stage-scale, 1)); }
+    25% { transform: translate(calc(-50% + 4px), calc(-50% - 2px)) scale(var(--stage-scale, 1)); }
+    50% { transform: translate(calc(-50% - 5px), calc(-50% + 3px)) scale(var(--stage-scale, 1)); }
+    75% { transform: translate(calc(-50% + 3px), calc(-50% + 2px)) scale(var(--stage-scale, 1)); }
+  }
+  .battle-intro {
     position: absolute;
     inset: 0;
-    background: rgba(6, 4, 10, 0.76);
-    backdrop-filter: blur(7px);
-  }
-  .detail-card {
-    position: relative;
-    width: 1060px;
-    height: 600px;
-    display: grid;
-    grid-template-columns: 468px 1fr;
-    border-radius: 18px;
-    overflow: hidden;
-    border: 1px solid rgba(214, 176, 112, 0.48);
-    background: #141018;
-    box-shadow: 0 30px 90px rgba(0, 0, 0, 0.7), 0 0 0 1px rgba(255, 255, 255, 0.04) inset;
-    animation: detailIn 0.22s cubic-bezier(0.2, 1.1, 0.3, 1);
-  }
-  @keyframes detailIn {
-    from { opacity: 0; transform: translateY(14px) scale(0.98); }
-    to { opacity: 1; transform: translateY(0) scale(1); }
-  }
-  .detail-art {
-    position: relative;
-    background: #0c0a10 center 16% / cover no-repeat;
-  }
-  .detail-art.monster { background-position: center 45%; background-size: 54%; background-repeat: no-repeat; background-color: #17121c; }
-  .detail-art-fade {
-    position: absolute;
-    inset: 0;
-    background: linear-gradient(90deg, transparent 52%, #141018 100%), linear-gradient(0deg, rgba(8, 6, 10, 0.55), transparent 42%);
-  }
-  .detail-panel {
-    position: relative;
-    padding: 32px 34px 26px;
-    overflow: auto;
-  }
-  .detail-close {
-    position: absolute;
-    right: 14px;
-    top: 12px;
-    width: 30px;
-    height: 30px;
-    border-radius: 50%;
-    border: 1px solid rgba(214, 176, 112, 0.35);
-    background: rgba(255, 255, 255, 0.04);
-    color: #d8c4a5;
-    font-size: 20px;
-    line-height: 1;
-  }
-  .detail-kicker {
-    font-size: 10px;
-    letter-spacing: 0.24em;
-    color: #b99a6d;
-  }
-  .detail-panel h2 {
-    margin: 4px 0 8px;
-    font-size: 30px;
-    font-weight: 800;
-    letter-spacing: 0.08em;
-    color: #f5e4c8;
-  }
-  .detail-tags { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 20px; }
-  .detail-tags span {
-    padding: 3px 9px;
-    border-radius: 5px;
-    border: 1px solid rgba(214, 176, 112, 0.32);
-    background: rgba(214, 176, 112, 0.08);
-    color: #d9c19b;
-    font-size: 10px;
-    letter-spacing: 0.08em;
-  }
-  .detail-tags .quality { color: #ffd166; border-color: rgba(255, 209, 102, 0.5); }
-  .detail-tabs {
-    display: flex;
-    gap: 2px;
-    border-bottom: 1px solid rgba(214, 176, 112, 0.18);
-    margin-bottom: 18px;
-  }
-  .detail-tabs button {
-    padding: 8px 18px;
-    border: 0;
-    background: transparent;
-    color: #9f8d75;
-    font-size: 13px;
-    letter-spacing: 0.12em;
-    border-bottom: 2px solid transparent;
-  }
-  .detail-tabs button.on {
-    color: #ffd166;
-    border-bottom-color: #d9a860;
-  }
-  .stat-line {
+    z-index: 35;
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    padding: 9px 0;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.05);
-    font-size: 12px;
-    color: #b6a48d;
+    justify-content: center;
+    flex-direction: column;
+    gap: 10px;
+    pointer-events: none;
+    background: linear-gradient(180deg, rgba(8, 6, 10, 0.35), rgba(8, 6, 10, 0.55));
+    animation: introFade calc(1s / var(--spd, 1)) ease-out forwards;
   }
-  .stat-line b { color: #f2ddb8; font-size: 15px; font-variant-numeric: tabular-nums; }
-  .skill-box {
-    margin-top: 16px;
-    padding: 14px 16px;
-    border-radius: 10px;
-    border: 1px solid rgba(214, 176, 112, 0.2);
-    background: rgba(214, 176, 112, 0.04);
+  .battle-intro .t1 {
+    font-size: 28px;
+    font-weight: 800;
+    letter-spacing: 0.2em;
+    color: #f6e2bb;
+    text-shadow: 0 4px 20px rgba(0, 0, 0, 0.6);
   }
-  .skill-box h3 { margin: 0 0 6px; font-size: 13px; color: #ffd166; letter-spacing: 0.08em; }
-  .skill-box p { margin: 0; font-size: 12px; line-height: 1.7; color: #c9b69a; }
-  .slot-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-  .slot {
-    min-height: 86px;
+  .battle-intro .vs {
+    font-size: 22px;
+    font-weight: 900;
+    letter-spacing: 0.35em;
+    color: #ff9a7a;
+    opacity: 0.9;
+  }
+  @keyframes introFade {
+    0% { opacity: 0; }
+    12% { opacity: 1; }
+    72% { opacity: 1; }
+    100% { opacity: 0; }
+  }
+  .unit.kill-hit img { filter: brightness(4) grayscale(0.2) !important; }
+  .end-stats {
+    margin: 0 0 14px;
     padding: 10px 12px;
     border-radius: 10px;
-    border: 1px dashed rgba(214, 176, 112, 0.26);
-    background: rgba(255, 255, 255, 0.025);
-    display: flex;
-    flex-direction: column;
-    justify-content: space-between;
-  }
-  .slot .k { font-size: 10px; letter-spacing: 0.14em; color: #8f7d67; }
-  .slot .v { font-size: 13px; color: #d8c4a5; }
-  .slot .v.empty { color: #6f6154; }
-  .detail-note {
-    margin-top: 16px;
+    border: 1px solid rgba(207, 169, 111, 0.22);
+    background: rgba(255, 255, 255, 0.03);
     font-size: 11px;
-    line-height: 1.7;
-    color: #7f7162;
+    line-height: 1.65;
+    color: #c8ae86;
+    text-align: left;
+  }
+  .end-stats b { color: #efd7a8; font-weight: 700; }
+
+  button, .controls button, .speed, .hub-back { touch-action: manipulation; }
+  :focus { outline: none; }
+  :focus-visible { outline: 2px solid #ffd166; outline-offset: 2px; }
+
+  @media (prefers-reduced-motion: reduce) {
+    #stage.shake { animation: none; }
+    #sceneBg { animation: none; }
+    .scene-particles i { animation: none !important; opacity: 0 !important; }
+    .unit .portrait { animation: none; }
+    .unit.enter-p, .unit.enter-e { animation: none; }
+    .battle-intro { animation: none; opacity: 0; display: none; }
+    .unit.ready::before { animation: none; }
+    .unit.hit { animation: none; }
+    .unit.attacking img { animation: none; }
+    .unit .slash, .unit .spark { animation: none; opacity: 0; }
+    #flash.on { animation: none; }
+    #cutin { animation: none; }
+    .dmg, .toast { animation: none; opacity: 1; }
+    .impact, .beam, .skill-banner { animation: none; opacity: 0; }
+    #endcard .endcard-inner { animation: none; }
   }
 
-  /* 小屏只缩不重排：手机先不管 */
   @media (max-width: 900px) {
     #stage { box-shadow: none; }
   }
@@ -704,7 +812,14 @@
 </head>
 <body>
 <div id="stage">
-  <!-- 第 1 层：背景层 -->
+  <div id="scene" class="layer layer-scene">
+    <img id="sceneBg" alt="">
+    <div class="scene-fog"></div>
+    <div class="scene-rays"></div>
+    <div class="scene-particles" id="sceneParticles"></div>
+    <div class="scene-vignette"></div>
+  </div>
+  <!-- 第 1 层：背景层（场景图失败时回退） -->
   <svg id="bg" class="layer layer-bg" viewBox="0 0 1280 720" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
     <defs>
       <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
@@ -826,7 +941,15 @@
   <!-- 第 2 层：场景战斗层（6 格错位站位 / 立绘 / 特效） -->
   <div id="slots" class="layer layer-slots"></div>
   <div id="units" class="layer layer-field"></div>
-  <div id="fx" class="layer layer-fx"></div>
+  <div id="fx" class="layer layer-fx">
+    <div id="flash" hidden></div>
+  </div>
+
+  <div id="cutin" hidden>
+    <img id="cutinImg" alt="">
+    <div class="cutin-name"></div>
+    <div class="cutin-skill"></div>
+  </div>
 
   <!-- HUD 固定在最上层，不参与场景层 -->
   <div class="layer layer-hud">
@@ -851,6 +974,7 @@
             <small id="enemyHp">3 / 3 人</small>
           </div>
         </div>
+        <button class="speed" id="btnMute" type="button" title="音效">🔊</button>
         <button class="speed" id="speed" type="button">×1</button>
         <span class="pill" id="status">自动怒气：关</span>
       </div>
@@ -865,12 +989,11 @@
 
   <div id="log" class="logbox">
     <b>战斗记录</b><br>
-    <span id="logText">点英雄：怒气满就直接排队释放；没满会提示怒气。点 i 看详情 / 装备 / 道具。</span>
+    <div id="logText"></div>
   </div>
 
   <div id="hint" class="hint">
-    点英雄 → 满怒释放<br>
-    点 i → 详情 / 装备 / 道具
+    点英雄 → 满怒排队释放
   </div>
 
   <a class="hub-back" href="index.html">← 返回关卡</a>
@@ -878,10 +1001,16 @@
 
 </div>
 
+<div id="landscapeTip" hidden>
+  <p>请把手机横过来</p>
+  <button type="button" class="landscape-btn" id="landscapeDismiss">继续竖屏</button>
+</div>
+<script src="ui-qol.js"></script>
 <script src="formation.js"></script>
 <script src="economy.js"></script>
 <script src="levels.js"></script>
 <script src="combat.js"></script>
+<script src="sfx.js"></script>
 <script src="battle.js"></script>
 </body>
 </html>

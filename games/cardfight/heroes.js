@@ -40,7 +40,7 @@
       faces: ['faces/yueguang.jpg', 'faces/yueguang-set2.jpg', 'faces/yueguang-set3.jpg'],
       art: 'cutouts/actions/yueguang-3.webp',
       unlockAt: 0, atk: 15, hp: 95,
-      desc: '银发白羽、手持白龙杖的远程，后排斩杀位，等待技能实装。',
+      desc: '后排斩杀位，怒气斩杀追击：先打一下，击杀后追打剩余生命最低的目标。',
       equip: [
         { slot: '武器', name: '白龙杖', lv: 9, q: 'S' },
         { slot: '护甲', name: '雪羽纱', lv: 8, q: 'A' },

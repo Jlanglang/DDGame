@@ -4,12 +4,40 @@
   'use strict';
 
   var W = 1280, H = 720;
+  var BATTLE_SCALE = 1.7;
+  var BATTLE_SLOT_SCALE = 2.2;
+  var SCENE_BG = {
+    trial: 'assets/scenes/trial.webp',
+    moss: 'assets/scenes/moss.webp',
+    lava: 'assets/scenes/lava.webp',
+    cliff: 'assets/scenes/cliff.webp'
+  };
+  var CHAPTER_SCENE = ['trial', 'moss', 'lava', 'cliff'];
+  var CUTIN = {
+    dajian: 'assets/cutins/dajian.webp',
+    aurora: 'assets/cutins/aurora.webp',
+    yueguang: 'assets/cutins/yueguang.webp'
+  };
+
   var stage = document.getElementById('stage');
+  var sceneBg = document.getElementById('sceneBg');
+  var sceneParticles = document.getElementById('sceneParticles');
   var unitsHost = document.getElementById('units');
   var logText = document.getElementById('logText');
   var roundEl = document.getElementById('round');
   var teamHp = document.getElementById('teamHp');
   var statusEl = document.getElementById('status');
+  var enemyHpEl = document.getElementById('enemyHp');
+  var btnStart = document.getElementById('start');
+  var btnAuto = document.getElementById('auto');
+  var btnAgain = document.getElementById('again');
+  var btnSpeed = document.getElementById('speed');
+  var btnMute = document.getElementById('btnMute');
+  var slotsHost = document.getElementById('slots');
+  var fxHost = document.getElementById('fx');
+  var flashEl = document.getElementById('flash');
+  var cutinEl = document.getElementById('cutin');
+  var cutinImg = document.getElementById('cutinImg');
 
   /* 结算遮罩样式（只战斗页要，直接注入） */
   (function () {
@@ -19,7 +47,8 @@
       'background:rgba(8,6,10,.72);backdrop-filter:blur(6px)}',
       '#endcard .endcard-inner{width:430px;padding:26px 30px 22px;border-radius:16px;',
       'border:1px solid rgba(214,176,112,.45);background:linear-gradient(180deg,#1b141c,#120e14);',
-      'text-align:center;box-shadow:0 24px 60px rgba(0,0,0,.6)}',
+      'text-align:center;box-shadow:0 24px 60px rgba(0,0,0,.6);animation:endcardIn .24s ease-out}',
+      '@keyframes endcardIn{from{opacity:0;transform:translateY(10px) scale(.98)}to{opacity:1;transform:none}}',
       '.end-tag{font-size:11px;letter-spacing:.3em;color:#b99a6d}',
       '#endcard h2{margin:8px 0 6px;font-size:24px;color:#f5e4c8}',
       '#endcard p{margin:0 0 18px;font-size:12px;color:#9f8d75}',
@@ -31,6 +60,8 @@
     ].join('');
     document.head.appendChild(st);
   })();
+
+  stage.addEventListener('contextmenu', function (e) { e.preventDefault(); });
 
   /* ---------- 关卡 & 阵容 ---------- */
   function levelFromUrl() {
@@ -62,30 +93,118 @@
   }
 
   var units = buildUnits();
-  var POS = {};                 // id -> { left, bottom, h }
+  var POS = {};
   var slotPos = { player: {}, enemy: {} };
+  var unitNodes = {};
+  var lastUnitRender = {};
+  var lastHud = {};
 
   var fighting = false;
   var selectedId = '';
   var round = 1;
   var timer = 0;
+  var resumeLoop = false;
   var rageQueue = [];
   var rageSeq = 0;
   var autoRage = false;
   var speed = 1;
   var saved = null;
   var ended = false;
+  var battleStats = { playerDamage: 0, playerKills: 0, gold: 0 };
 
-  function openDetail() { /* 战斗页不显示详情 */ }
+  function reducedMotion() {
+    return window.CF_UI && CF_UI.reducedMotion();
+  }
+
+  var playerTotal = units.filter(function (u) { return u.side === 'player'; }).length;
+  var enemyTotal = units.filter(function (u) { return u.side === 'enemy'; }).length;
 
   /* ---------- 站位 ---------- */
+  /* 1/3/4 是横排步进的锚点，只对「有人的格子」按立牌宽度放大；
+     空格子由 computeSlots 退回未缩放的默认宽度，保持前排 1/2 列紧凑不叠人。 */
   function slotWidths(side) {
     var w = {};
     units.forEach(function (u) {
       if (u.side !== side) return;
-      if (u.slot === 1 || u.slot === 3 || u.slot === 4) w[u.slot] = CF.widthOf(u.art);
+      if (u.slot === 1 || u.slot === 3 || u.slot === 4) {
+        w[u.slot] = CF.widthOf(u.art) * BATTLE_SLOT_SCALE;
+      }
     });
     return w;
+  }
+
+  function sceneKeyForLevel(level) {
+    if (level && level.scene && SCENE_BG[level.scene]) return level.scene;
+    var ch = (level && level.chapter) ? level.chapter : 1;
+    return CHAPTER_SCENE[Math.min(4, Math.max(1, ch)) - 1] || 'trial';
+  }
+
+  function buildSceneParticles() {
+    if (!sceneParticles) return;
+    sceneParticles.innerHTML = '';
+    if (reducedMotion()) return;
+    var n = 8 + Math.floor(Math.random() * 9);
+    var i;
+    for (i = 0; i < n; i += 1) {
+      var dot = document.createElement('i');
+      dot.style.left = (6 + Math.random() * 88) + '%';
+      dot.style.top = (12 + Math.random() * 72) + '%';
+      dot.style.animationDelay = (Math.random() * 5) + 's';
+      dot.style.animationDuration = (4.5 + Math.random() * 4) + 's';
+      sceneParticles.appendChild(dot);
+    }
+  }
+
+  var sceneEnterDone = false;
+  function runUnitEnter() {
+    if (sceneEnterDone || reducedMotion()) return;
+    sceneEnterDone = true;
+    var delay = 0;
+    units.forEach(function (u) {
+      var node = nodeOf(u.id);
+      if (!node) return;
+      var cls = u.side === 'player' ? 'enter-p' : 'enter-e';
+      (function (n, c) {
+        setTimeout(function () {
+          n.classList.add(c);
+          setTimeout(function () { n.classList.remove(c); }, 350 / speed);
+        }, delay / speed);
+      })(node, cls);
+      delay += 40;
+    });
+  }
+
+  function onSceneReady() {
+    if (stage.classList.contains('scene-ready')) return;
+    stage.classList.add('scene-ready');
+    runUnitEnter();
+  }
+
+  function applyScene() {
+    var key = sceneKeyForLevel(LEVEL);
+    var src = SCENE_BG[key];
+    stage.dataset.scene = key;
+    buildSceneParticles();
+    if (!sceneBg || !src) {
+      setTimeout(runUnitEnter, 0);
+      return;
+    }
+    var pre = new Image();
+    pre.onload = function () {
+      sceneBg.src = src;
+      if (sceneBg.complete && sceneBg.naturalWidth) onSceneReady();
+    };
+    pre.onerror = function () {
+      setTimeout(runUnitEnter, 0);
+    };
+    pre.src = src;
+    sceneBg.onload = function () {
+      if (sceneBg.naturalWidth) onSceneReady();
+    };
+    sceneBg.onerror = function () {
+      setTimeout(runUnitEnter, 0);
+    };
+    sceneBg.src = src;
   }
 
   function computeSlots() {
@@ -95,23 +214,30 @@
 
   function fit() {
     var s = Math.min(window.innerWidth / W, window.innerHeight / H);
+    stage.style.setProperty('--stage-scale', s);
     stage.style.transform = 'translate(-50%, -50%) scale(' + s + ')';
   }
   window.addEventListener('resize', fit);
   fit();
 
-  function unitEl(id) { return document.getElementById('u-' + id); }
-  function el(id) { return document.getElementById(id); }
+  function nodeOf(id) {
+    var ref = unitNodes[id];
+    return ref ? ref.node : null;
+  }
 
   function buildScene() {
     unitsHost.innerHTML = '';
+    unitNodes = {};
+    lastUnitRender = {};
     computeSlots();
+    var frag = document.createDocumentFragment();
     units.forEach(function (u) {
       var sp = slotPos[u.side][u.slot] || slotPos[u.side][1];
-      var h = CF.BODY_H;
-      POS[u.id] = { left: sp.left, bottom: sp.bottom, h: h };
-
       var s = CF.depthScale(720 - sp.bottom);
+      /* 立牌高度直接带走透视缩放：远的人真小、近的人真大；
+         盒子高度 = 画面高度，名牌才会贴着头顶，而不是漂在半空 */
+      var h = Math.round(CF.BODY_H * BATTLE_SCALE * s);
+      POS[u.id] = { left: sp.left, bottom: sp.bottom, h: h };
       var node = document.createElement('div');
       node.id = 'u-' + u.id;
       node.className = 'unit ' + (u.side === 'player' ? 'player' : 'enemy') + (u.row === 'back' ? ' back' : '');
@@ -119,26 +245,58 @@
       node.style.bottom = sp.bottom + 'px';
       node.style.height = h + 'px';
       node.style.setProperty('--s', s);
+      node.style.setProperty('--bs', BATTLE_SCALE);
       node.style.zIndex = Math.round((720 - sp.bottom) / 10);
       node.dataset.id = u.id;
-      node.innerHTML =
-        '<img src="' + u.img + '" alt="" style="height:' + (s * 100).toFixed(1) + '%">' +
-        '<div class="plate">' +
-          '<div class="nm">' + u.name + '<span class="slotno">' + u.slot + '</span></div>' +
-          '<div class="hpbar"><i></i></div>' +
-        '</div>';
+
+      var portrait = document.createElement('div');
+      portrait.className = 'portrait';
+      var img = document.createElement('img');
+      img.src = u.img;
+      img.alt = '';
+      img.draggable = false;
+      img.style.height = '100%';
+      portrait.appendChild(img);
+
+      var plate = document.createElement('div');
+      plate.className = 'plate';
+      var nm = document.createElement('div');
+      nm.className = 'nm';
+      nm.appendChild(document.createTextNode(u.name));
+      var slotno = document.createElement('span');
+      slotno.className = 'slotno';
+      slotno.textContent = String(u.slot);
+      nm.appendChild(slotno);
+      var hpbar = document.createElement('div');
+      hpbar.className = 'hpbar';
+      var bar = document.createElement('i');
+      hpbar.appendChild(bar);
+      var rageWrap = document.createElement('div');
+      rageWrap.className = 'rage-bar';
+      var rageFill = document.createElement('i');
+      rageWrap.appendChild(rageFill);
+      plate.appendChild(nm);
+      plate.appendChild(hpbar);
+      plate.appendChild(rageWrap);
+      node.appendChild(portrait);
+      node.appendChild(plate);
+
       node.addEventListener('pointerdown', function (e) {
+        if (!e.isPrimary) return;
+        if (e.pointerType === 'mouse' && e.button !== 0) return;
         e.preventDefault();
         onUnitClick(u);
       });
-      unitsHost.appendChild(node);
+      unitNodes[u.id] = { node: node, nm: nm, slotno: slotno, bar: bar, rageBar: rageFill, img: img };
+      frag.appendChild(node);
     });
+    unitsHost.appendChild(frag);
   }
 
   function buildSlots() {
-    var host = el('slots');
-    host.innerHTML = '';
+    slotsHost.innerHTML = '';
     computeSlots();
+    var frag = document.createDocumentFragment();
     ['player', 'enemy'].forEach(function (side) {
       for (var no = 1; no <= 5; no += 1) {
         var p = slotPos[side][no];
@@ -152,16 +310,48 @@
         d.style.height = (72 * s * CF.FLOOR_RATIO) + 'px';
         d.style.fontSize = (9 * s) + 'px';
         d.textContent = no;
-        host.appendChild(d);
+        frag.appendChild(d);
       }
+    });
+    slotsHost.appendChild(frag);
+  }
+
+  function preloadBattleImages() {
+    var seen = {};
+    var sceneKey = sceneKeyForLevel(LEVEL);
+    if (SCENE_BG[sceneKey]) seen[SCENE_BG[sceneKey]] = true;
+    units.forEach(function (u) {
+      if (u.img) seen[u.img] = true;
+      (u.attackFrames || []).forEach(function (src) { seen[src] = true; });
+      if (u.skillImg) seen[u.skillImg] = true;
+      var art = u.hero || u.art;
+      if (art && CUTIN[art]) seen[CUTIN[art]] = true;
+    });
+    Object.keys(seen).forEach(function (src) {
+      var im = new Image();
+      im.src = src;
     });
   }
 
   /* ---------- 基础 ---------- */
-  function log(line) {
-    var old = logText.innerHTML.split('<br>');
-    old.unshift(line);
-    logText.innerHTML = old.slice(0, 4).join('<br>');
+  function logLine(text, boldPrefix) {
+    var row = document.createElement('div');
+    if (boldPrefix) {
+      var b = document.createElement('b');
+      b.textContent = boldPrefix;
+      row.appendChild(b);
+      row.appendChild(document.createTextNode(text));
+    } else {
+      row.textContent = text;
+    }
+    return row;
+  }
+
+  function log(text, boldPrefix) {
+    var row = logLine(text, boldPrefix);
+    if (logText.firstChild) logText.insertBefore(row, logText.firstChild);
+    else logText.appendChild(row);
+    while (logText.childNodes.length > 4) logText.removeChild(logText.lastChild);
   }
 
   function living(side) { return CardFight.livingSide(units, side); }
@@ -172,32 +362,108 @@
     return '';
   }
 
+  function toggleClass(node, cls, on) {
+    var has = node.classList.contains(cls);
+    if (on && !has) node.classList.add(cls);
+    else if (!on && has) node.classList.remove(cls);
+  }
+
   function render() {
     units.forEach(function (u) {
-      var node = unitEl(u.id);
-      if (!node) return;
+      var ref = unitNodes[u.id];
+      if (!ref) return;
+      var node = ref.node;
+      var last = lastUnitRender[u.id] || {};
       var hp = Math.max(0, u.hp);
       var ratio = u.maxHp ? hp / u.maxHp : 0;
       var queued = rageQueue.some(function (q) { return q.id === u.id; });
-      node.classList.toggle('sel', u.id === selectedId);
-      node.classList.toggle('acted', !!u.acted && u.alive);
-      node.classList.toggle('queue', queued);
-      node.classList.toggle('ready', !!(u.rageSkill && (u.rage || 0) >= CardFight.RAGE_MAX));
-      node.classList.toggle('guard', !!(u.guard > 0));
-      node.classList.toggle('dead', !u.alive);
-      node.querySelector('.nm').innerHTML = u.name + '<span class="slotno">' + u.slot + '</span>';
-      node.querySelector('.hpbar i').style.width = Math.max(0, Math.min(100, ratio * 100)) + '%';
+      var ready = !!(u.rageSkill && (u.rage || 0) >= CardFight.RAGE_MAX);
+
+      if (last.sel !== (u.id === selectedId)) {
+        toggleClass(node, 'sel', u.id === selectedId);
+        last.sel = u.id === selectedId;
+      }
+      if (last.acted !== (!!u.acted && u.alive)) {
+        toggleClass(node, 'acted', !!u.acted && u.alive);
+        last.acted = !!u.acted && u.alive;
+      }
+      if (last.queue !== queued) {
+        toggleClass(node, 'queue', queued);
+        last.queue = queued;
+      }
+      if (last.ready !== ready) {
+        toggleClass(node, 'ready', ready);
+        last.ready = ready;
+      }
+      if (last.guard !== !!(u.guard > 0)) {
+        toggleClass(node, 'guard', !!(u.guard > 0));
+        last.guard = !!(u.guard > 0);
+      }
+      if (last.dead !== !u.alive) {
+        toggleClass(node, 'dead', !u.alive);
+        last.dead = !u.alive;
+      }
+      if (last.name !== u.name) {
+        ref.nm.firstChild.nodeValue = u.name;
+        last.name = u.name;
+      }
+      if (last.slot !== u.slot) {
+        ref.slotno.textContent = String(u.slot);
+        last.slot = u.slot;
+      }
+      var barW = Math.max(0, Math.min(100, ratio * 100)) + '%';
+      if (last.barW !== barW) {
+        ref.bar.style.width = barW;
+        last.barW = barW;
+      }
+      var rageRatio = CardFight.RAGE_MAX ? (u.rage || 0) / CardFight.RAGE_MAX : 0;
+      var rageW = Math.max(0, Math.min(100, rageRatio * 100)) + '%';
+      if (u.rageSkill && last.rageW !== rageW) {
+        ref.rageBar.style.width = rageW;
+        last.rageW = rageW;
+      } else if (!u.rageSkill && last.rageW !== '0%') {
+        ref.rageBar.style.width = '0%';
+        last.rageW = '0%';
+      }
+      lastUnitRender[u.id] = last;
     });
 
     var players = living('player').length;
     var enemies = living('enemy').length;
-    teamHp.textContent = players + ' / ' + units.filter(function (u) { return u.side === 'player'; }).length + ' 人';
-    el('enemyHp').textContent = enemies + ' / ' + units.filter(function (u) { return u.side === 'enemy'; }).length + ' 人';
-    roundEl.textContent = '回合 ' + round;
-    statusEl.textContent = autoRage ? '自动怒气：开' : '自动怒气：关';
-    el('start').disabled = fighting || ended;
-    el('auto').textContent = autoRage ? '关自动' : '开自动';
-    el('again').disabled = false;
+    var teamTxt = players + ' / ' + playerTotal + ' 人';
+    if (lastHud.teamHp !== teamTxt) {
+      teamHp.textContent = teamTxt;
+      lastHud.teamHp = teamTxt;
+    }
+    var enemyTxt = enemies + ' / ' + enemyTotal + ' 人';
+    if (lastHud.enemyHp !== enemyTxt) {
+      enemyHpEl.textContent = enemyTxt;
+      lastHud.enemyHp = enemyTxt;
+    }
+    var roundTxt = '回合 ' + round;
+    if (lastHud.round !== roundTxt) {
+      roundEl.textContent = roundTxt;
+      lastHud.round = roundTxt;
+    }
+    var statusTxt = autoRage ? '自动怒气：开' : '自动怒气：关';
+    if (lastHud.status !== statusTxt) {
+      statusEl.textContent = statusTxt;
+      lastHud.status = statusTxt;
+    }
+    var startDisabled = fighting || ended;
+    if (lastHud.startDisabled !== startDisabled) {
+      btnStart.disabled = startDisabled;
+      lastHud.startDisabled = startDisabled;
+    }
+    var autoTxt = autoRage ? '关自动' : '开自动';
+    if (lastHud.autoTxt !== autoTxt) {
+      btnAuto.textContent = autoTxt;
+      lastHud.autoTxt = autoTxt;
+    }
+    if (lastHud.againDisabled !== false) {
+      btnAgain.disabled = false;
+      lastHud.againDisabled = false;
+    }
   }
 
   /* ---------- 交互 ---------- */
@@ -205,8 +471,8 @@
     var d = document.createElement('div');
     d.className = 'toast';
     d.textContent = text;
-    el('fx').appendChild(d);
-    setTimeout(function () { d.remove(); }, 1500);
+    fxHost.appendChild(d);
+    setTimeout(function () { d.remove(); }, 1500 / speed);
   }
 
   function onUnitClick(u) {
@@ -242,19 +508,101 @@
     d.textContent = '-' + amount;
     d.style.left = (p.left + (Math.random() * 40 - 20)) + 'px';
     d.style.top = (H - p.bottom - p.h * 0.72) + 'px';
-    el('fx').appendChild(d);
-    setTimeout(function () { d.remove(); }, 820);
+    fxHost.appendChild(d);
+    setTimeout(function () { d.remove(); }, 820 / speed);
   }
 
-  function impactFx(id, big, heal) {
+  function impactFx(id, big, heal, killed) {
     var c = unitCenter(id);
     var d = document.createElement('div');
-    d.className = 'impact' + (heal ? ' heal' : '');
+    d.className = 'impact' + (heal ? ' heal' : '') + (killed ? ' kill' : '');
     d.style.left = c.x + 'px';
     d.style.top = c.y + 'px';
-    d.style.width = d.style.height = (big ? 140 : 90) + 'px';
-    el('fx').appendChild(d);
-    setTimeout(function () { d.remove(); }, 460);
+    d.style.width = d.style.height = (killed ? 160 : big ? 140 : 90) + 'px';
+    fxHost.appendChild(d);
+    setTimeout(function () { d.remove(); }, 460 / speed);
+  }
+
+  function screenFlash(gold) {
+    if (reducedMotion() || !flashEl) return;
+    flashEl.hidden = false;
+    flashEl.classList.remove('on', 'gold');
+    void flashEl.offsetWidth;
+    if (gold) flashEl.classList.add('gold');
+    flashEl.classList.add('on');
+    setTimeout(function () {
+      flashEl.classList.remove('on', 'gold');
+      flashEl.hidden = true;
+    }, 120 / speed);
+  }
+
+  function slashFx(attackerId, targetId) {
+    if (reducedMotion()) return;
+    var node = nodeOf(attackerId);
+    var a = POS[attackerId];
+    var b = POS[targetId];
+    if (!node || !a) return;
+    var dir = b && b.left < a.left ? -1 : 1;
+    var el = document.createElement('div');
+    el.className = 'slash';
+    el.style.setProperty('--slash-rot', (dir < 0 ? 145 : -35) + 'deg');
+    node.appendChild(el);
+    setTimeout(function () { el.remove(); }, 300 / speed);
+  }
+
+  function sparkFx(id) {
+    if (reducedMotion()) return;
+    var node = nodeOf(id);
+    if (!node) return;
+    var count = 3 + Math.floor(Math.random() * 3);
+    var i;
+    for (i = 0; i < count; i += 1) {
+      var sp = document.createElement('div');
+      sp.className = 'spark';
+      var ang = Math.random() * Math.PI * 2;
+      var dist = 10 + Math.random() * 18;
+      sp.style.left = (40 + Math.random() * 20) + '%';
+      sp.style.bottom = (35 + Math.random() * 25) + '%';
+      sp.style.setProperty('--sx', (Math.cos(ang) * dist) + 'px');
+      sp.style.setProperty('--sy', (Math.sin(ang) * dist) + 'px');
+      node.appendChild(sp);
+      setTimeout(function (s) { return function () { s.remove(); }; }(sp), 260 / speed);
+    }
+  }
+
+  var cutinSeq = 0;
+
+  function playCutin(unit, label) {
+    if (reducedMotion() || !cutinEl) return;
+    var art = unit.hero || unit.art;
+    var src = art && CUTIN[art];
+    if (!src) return;
+    var seq = ++cutinSeq;
+    var nameEl = cutinEl.querySelector('.cutin-name');
+    var skillEl = cutinEl.querySelector('.cutin-skill');
+    cutinImg.onload = function () {
+      if (seq !== cutinSeq) return;
+      cutinEl.hidden = false;
+      cutinEl.classList.remove('fade-out');
+      if (nameEl) nameEl.textContent = unit.name;
+      if (skillEl) skillEl.textContent = label;
+      clearTimeout(playCutin.timer);
+      playCutin.timer = setTimeout(function () {
+        if (seq !== cutinSeq) return;
+        cutinEl.classList.add('fade-out');
+        playCutin.hideTimer = setTimeout(function () {
+          if (seq !== cutinSeq) return;
+          cutinEl.hidden = true;
+          cutinEl.classList.remove('fade-out');
+          cutinImg.removeAttribute('src');
+        }, 200 / speed);
+      }, 650 / speed);
+    };
+    cutinImg.onerror = function () {
+      if (seq === cutinSeq) cutinEl.hidden = true;
+    };
+    cutinImg.src = src;
+    if (cutinImg.complete && cutinImg.naturalWidth) cutinImg.onload();
   }
 
   function showHeal(id, amount) {
@@ -265,8 +613,8 @@
     d.textContent = '+' + amount;
     d.style.left = (p.left + (Math.random() * 30 - 15)) + 'px';
     d.style.top = (H - p.bottom - p.h * 0.72) + 'px';
-    el('fx').appendChild(d);
-    setTimeout(function () { d.remove(); }, 820);
+    fxHost.appendChild(d);
+    setTimeout(function () { d.remove(); }, 820 / speed);
   }
 
   function beamFx(fromId, toId) {
@@ -281,47 +629,47 @@
     d.style.top = (a.y - 7) + 'px';
     d.style.width = len + 'px';
     d.style.setProperty('--a', deg + 'deg');
-    el('fx').appendChild(d);
-    setTimeout(function () { d.remove(); }, 440);
+    fxHost.appendChild(d);
+    setTimeout(function () { d.remove(); }, 440 / speed);
   }
 
   function skillBanner(name, label) {
     var d = document.createElement('div');
     d.className = 'skill-banner';
     d.textContent = name + ' · ' + label;
-    el('fx').appendChild(d);
-    setTimeout(function () { d.remove(); }, 950);
+    fxHost.appendChild(d);
+    setTimeout(function () { d.remove(); }, 950 / speed);
   }
 
   function lunge(attackerId, targetId) {
-    var node = unitEl(attackerId);
+    var node = nodeOf(attackerId);
     var a = POS[attackerId], b = POS[targetId];
     if (!node || !a) return;
     var dir = b && b.left < a.left ? -1 : 1;
     node.style.setProperty('--dx', (dir * 24) + 'px');
     node.style.setProperty('--dy', '-10px');
     node.classList.add('attacking');
-    setTimeout(function () { node.classList.remove('attacking'); }, 330);
+    setTimeout(function () { node.classList.remove('attacking'); }, 330 / speed);
   }
 
   function setUnitImg(id, src) {
-    var node = unitEl(id);
-    if (!node || !src) return;
-    var img = node.querySelector('img');
-    if (img) img.src = src;
+    var ref = unitNodes[id];
+    if (!ref || !src) return;
+    ref.img.src = src;
   }
 
   function playAttack(unit) {
+    if (window.CF_SFX) CF_SFX.play('swing');
     var frames = unit.attackFrames || [];
     if (!frames.length) return;
     setUnitImg(unit.id, frames[0]);
-    setTimeout(function () { setUnitImg(unit.id, unit.img); }, 260);
+    setTimeout(function () { setUnitImg(unit.id, unit.img); }, 260 / speed);
   }
 
   function playSkill(unit) {
     if (!unit.skillImg) return;
     setUnitImg(unit.id, unit.skillImg);
-    setTimeout(function () { setUnitImg(unit.id, unit.img); }, 680);
+    setTimeout(function () { setUnitImg(unit.id, unit.img); }, 680 / speed);
   }
 
   /* ---------- 怒气 ---------- */
@@ -330,7 +678,7 @@
     if (!result.ok) return false;
     rageQueue = result.queue;
     rageSeq = result.seq;
-    log('<b>' + unit.name + '</b> 怒气排队');
+    log(' 怒气排队', unit.name);
     return true;
   }
 
@@ -352,6 +700,7 @@
     var before = unit.rage || 0;
     unit.rage = Math.min(CardFight.RAGE_MAX, before + n);
     if (before < CardFight.RAGE_MAX && unit.rage >= CardFight.RAGE_MAX) {
+      if (window.CF_SFX) CF_SFX.play('rageReady');
       if (unit.side === 'enemy' || autoRage) offerRage(unit);
       else toast(unit.name + ' 怒气已满 · 点英雄释放');
     }
@@ -393,11 +742,35 @@
     }).join('；');
   }
 
-  function hitAnim(id) {
-    var node = unitEl(id);
+  function stageShake() {
+    if (reducedMotion()) return;
+    stage.classList.remove('shake');
+    void stage.offsetWidth;
+    stage.classList.add('shake');
+    clearTimeout(stageShake.timer);
+    stageShake.timer = setTimeout(function () { stage.classList.remove('shake'); }, 210 / speed);
+  }
+
+  function showBattleIntro() {
+    if (reducedMotion()) return;
+    var d = document.createElement('div');
+    d.className = 'battle-intro';
+    d.innerHTML =
+      '<div class="t1">第 ' + LEVEL.id + ' 关 · ' + LEVEL.name + '</div>' +
+      '<div class="vs">VS</div>';
+    stage.appendChild(d);
+    setTimeout(function () { d.remove(); }, 1000 / speed);
+  }
+
+  function hitAnim(id, killed) {
+    var node = nodeOf(id);
     if (!node) return;
+    if (killed && !reducedMotion()) node.classList.add('kill-hit');
     node.classList.add('hit');
-    setTimeout(function () { node.classList.remove('hit'); }, 160);
+    setTimeout(function () {
+      node.classList.remove('hit');
+      node.classList.remove('kill-hit');
+    }, (killed ? 260 : 160) / speed);
   }
 
   function applyStrike(attackerId, action) {
@@ -408,9 +781,16 @@
     if (result.ok) {
       if (action.asRage) playSkill(attacker);
       else playAttack(attacker);
-      if (result.hits.length) lunge(attackerId, result.hits[0].id);
+      if (result.hits.length) {
+        lunge(attackerId, result.hits[0].id);
+        if (!action.asRage) slashFx(attackerId, result.hits[0].id);
+      }
       if (action.asRage) {
-        skillBanner(attacker.name, skillLabel(action.type));
+        var skLabel = skillLabel(action.type);
+        if (window.CF_SFX) CF_SFX.play('skill');
+        playCutin(attacker, skLabel);
+        skillBanner(attacker.name, skLabel);
+        screenFlash(true);
         if (action.type === 'back' && result.hits.length) beamFx(attackerId, result.hits[0].id);
       }
       if (action.asRage) attacker.rage = 0;
@@ -423,18 +803,30 @@
         }
       }
       var kills = 0;
+      var needShake = !!action.asRage;
       result.hits.forEach(function (h) {
-        hitAnim(h.id);
-        showDamage(h.id, h.damage, !!action.asRage || h.damage >= attacker.atk * 2);
-        impactFx(h.id, !!action.asRage);
+        if (h.damage >= attacker.atk * 2) needShake = true;
+        if (attacker.side === 'player') {
+          battleStats.playerDamage += h.damage;
+          if (h.killed) battleStats.playerKills += 1;
+        }
+        var isCrit = h.damage >= attacker.atk * 2;
+        if (window.CF_SFX) CF_SFX.play(action.asRage || isCrit ? 'crit' : 'hit');
+        if (action.asRage || isCrit) screenFlash(!!action.asRage);
+        hitAnim(h.id, h.killed);
+        sparkFx(h.id);
+        showDamage(h.id, h.damage, !!action.asRage || isCrit);
+        impactFx(h.id, !!action.asRage || h.killed, false, h.killed);
         var victim = units.find(function (u) { return u.id === h.id; });
         gainRage(victim, CardFight.rageOnHurt(victim.maxHp, h.hpBefore, h.hp));
         if (h.killed) kills += 1;
       });
+      if (needShake) stageShake();
       if (result.heals) {
         result.heals.forEach(function (h) {
+          if (window.CF_SFX) CF_SFX.play('heal');
           showHeal(h.id, h.heal);
-          impactFx(h.id, false, true);
+          impactFx(h.id, false, true, false);
         });
       }
       if (kills) gainRage(attacker, kills * CardFight.RAGE_ON_KILL);
@@ -451,11 +843,26 @@
 
   function startLoop() {
     stopLoop();
+    if (document.hidden) {
+      resumeLoop = fighting && !ended;
+      return;
+    }
     timer = setInterval(step, 700 / speed);
+    resumeLoop = false;
   }
 
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden) {
+      if (timer) {
+        resumeLoop = fighting && !ended;
+        stopLoop();
+      }
+    } else if (resumeLoop && fighting && !ended) {
+      startLoop();
+    }
+  });
+
   function resolveRage() {
-    var before = rageQueue.slice();
     var taken = CardFight.takeRage(rageQueue, units);
     rageQueue = taken.queue;
     if (!taken.unit) return false;
@@ -471,6 +878,7 @@
     if (!actor) {
       units.forEach(function (u) { u.acted = false; });
       round += 1;
+      if (window.CF_SFX) CF_SFX.play('round');
       log('第 ' + round + ' 回合');
       render();
       return;
@@ -485,7 +893,10 @@
     round = 1;
     rageQueue = [];
     rageSeq = 0;
+    battleStats = { playerDamage: 0, playerKills: 0, gold: 0 };
     units.forEach(function (u) { u.acted = false; });
+    showBattleIntro();
+    if (window.CF_SFX) CF_SFX.play('round');
     log('第 ' + LEVEL.id + ' 关 · ' + LEVEL.name + '，开战');
     render();
     startLoop();
@@ -493,6 +904,15 @@
 
   function again() {
     stopLoop();
+    resumeLoop = false;
+    cutinSeq += 1;
+    clearTimeout(playCutin.timer);
+    clearTimeout(playCutin.hideTimer);
+    if (cutinEl) {
+      cutinEl.hidden = true;
+      cutinEl.classList.remove('fade-out');
+      if (cutinImg) cutinImg.removeAttribute('src');
+    }
     fighting = false;
     ended = false;
     round = 1;
@@ -501,10 +921,16 @@
     if (saved) units = saved.map(function (u) { var c = {}; for (var k in u) c[k] = u[k]; return c; });
     else units = buildUnits();
     units.forEach(function (u) { u.hp = u.maxHp; u.alive = true; u.acted = false; u.rage = 0; u.guard = 0; });
+    playerTotal = units.filter(function (u) { return u.side === 'player'; }).length;
+    enemyTotal = units.filter(function (u) { return u.side === 'enemy'; }).length;
+    lastHud = {};
+    sceneEnterDone = false;
     var card = document.getElementById('endcard');
     if (card) card.remove();
     log('重新摆好，可以再打。');
     buildScene();
+    if (stage.classList.contains('scene-ready')) runUnitEnter();
+    else setTimeout(runUnitEnter, 0);
     render();
   }
 
@@ -513,6 +939,7 @@
     if (ended) return;
     ended = true;
     stopLoop();
+    resumeLoop = false;
     fighting = false;
     var reward = 0;
     if (result === 'win') {
@@ -522,6 +949,8 @@
         ECO.addGold(reward);
       }
     }
+    battleStats.gold = reward;
+    if (window.CF_SFX) CF_SFX.play(result === 'win' ? 'victory' : 'defeat');
     showEndCard(result, reward);
     render();
   }
@@ -530,10 +959,19 @@
     var win = result === 'win';
     var card = document.createElement('div');
     card.id = 'endcard';
+    var statsHtml =
+      '<div class="end-stats">' +
+      '<div><b>回合</b> ' + round + '</div>' +
+      '<div><b>我方输出</b> ' + battleStats.playerDamage + '</div>' +
+      '<div><b>我方击杀</b> ' + battleStats.playerKills + '</div>' +
+      '<div><b>获得金币</b> ' + (win ? ('+' + battleStats.gold) : '0') + '</div>' +
+      (!win ? '<div>撑到第 ' + round + ' 回合</div>' : '') +
+      '</div>';
     card.innerHTML =
       '<div class="endcard-inner">' +
         '<div class="end-tag">' + (win ? '关卡通过' : '战斗失败') + '</div>' +
         '<h2>' + LEVEL.name + '</h2>' +
+        statsHtml +
         '<p>' + (win
           ? '已记录进度' + (reward ? ' · 金币 +' + reward : '') + '，可以继续下一关。'
           : '调整一下布阵，再来一次。') + '</p>' +
@@ -555,26 +993,56 @@
   var stageNameEl = document.querySelector('.stage-name');
   if (stageNameEl) stageNameEl.textContent = '第 ' + LEVEL.id + ' 关 · ' + LEVEL.name;
   document.title = '卡牌战斗 · ' + LEVEL.name;
-  el('hint').innerHTML = '点英雄 → 满怒释放<br>战斗页不显示详情';
 
-  el('start').addEventListener('click', startBattle);
-  el('again').addEventListener('click', again);
-  el('auto').addEventListener('click', function () {
+  btnStart.addEventListener('click', startBattle);
+  btnAgain.addEventListener('click', again);
+  btnAuto.addEventListener('click', function () {
     autoRage = !autoRage;
     if (autoRage && fighting && !outcome()) pullReady();
     render();
   });
-  el('speed').addEventListener('click', function () {
-    speed = speed === 1 ? 2 : speed === 2 ? 3 : 1;
-    this.textContent = '×' + speed;
-    this.classList.toggle('on', speed > 1);
-    if (fighting) startLoop();
+  btnSpeed.addEventListener('click', function () {
+    setSpeed(speed === 1 ? 2 : speed === 2 ? 3 : 1);
   });
 
+  function setSpeed(n) {
+    if (n < 1 || n > 3) return;
+    speed = n;
+    btnSpeed.textContent = '×' + speed;
+    btnSpeed.classList.toggle('on', speed > 1);
+    stage.style.setProperty('--spd', speed);
+    if (fighting) startLoop();
+  }
+
+  document.addEventListener('keydown', function (e) {
+    if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
+    var k = e.key;
+    var activating = (k === ' ' || k === 'Enter');
+    if (activating && e.target && e.target.closest && e.target.closest('button, a, [role="button"]')) return;
+    if (activating) {
+      if (!fighting && !ended) { e.preventDefault(); startBattle(); }
+      return;
+    }
+    if (k === '1') setSpeed(1);
+    else if (k === '2') setSpeed(2);
+    else if (k === '3') setSpeed(3);
+    else if (k === 'a' || k === 'A') { btnAuto.click(); }
+    else if (k === 'r' || k === 'R') {
+      e.preventDefault();
+      again();
+      if (!document.hidden) startBattle();
+    }
+    else if (k === 'Escape') { location.href = 'index.html'; }
+  });
+
+  if (btnMute && !window.CF_SFX) btnMute.hidden = true;
+
+  preloadBattleImages();
   buildScene();
   buildSlots();
+  applyScene();
   render();
-  logText.innerHTML = '点开战开始；点英雄排怒气';
+  log('点开战开始；点英雄排怒气');
   log('第 ' + LEVEL.id + ' 关 · ' + LEVEL.name + '：点开战开始');
 
   if (/[?&]debug=1/.test(location.search)) {

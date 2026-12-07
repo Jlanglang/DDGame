@@ -1,10 +1,11 @@
 /* 卡牌战斗 · 20 关数据
    每关：敌人（怪物 art + 号位）、以及按关数算的成长倍率。
-   数值只是第一版曲线，后面调 SLOT 里的 mult 就行。 */
+   关卡名 = 章节名 + 本章第几关，避免同一章 5 张卡都叫一个名字。 */
 (function (global) {
   'use strict';
 
   var CHAPTERS = ['试炼台', '苔庭', '熔岩坑', '夜翼崖'];
+  var SCENES = ['trial', 'moss', 'lava', 'cliff'];
 
   var RAW = [
     [['mslime', 4]],
@@ -36,7 +37,8 @@
       id: id,
       chapter: chapter,
       chapterName: CHAPTERS[chapter - 1],
-      name: CHAPTERS[chapter - 1],
+      name: CHAPTERS[chapter - 1] + ' · ' + ((id - 1) % 5 + 1),
+      scene: SCENES[chapter - 1],
       enemies: list.map(function (x) { return { art: x[0], slot: x[1] }; }),
       mult: { hp: 1 + (id - 1) * 0.10, atk: 1 + (id - 1) * 0.06 }
     };
@@ -76,6 +78,7 @@
   global.CF = global.CF || {};
   global.CF.LEVELS = LEVELS;
   global.CF.CHAPTERS = CHAPTERS;
+  global.CF.SCENES = SCENES;
   global.CF.levelById = byId;
   global.CF.enemyUnits = enemyUnits;
 })(window);

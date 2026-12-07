@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>卡牌战斗 · 英雄详情</title>
 <link rel="stylesheet" href="theme.css">
 <style>
@@ -19,6 +19,7 @@
     transform-origin: center center;
     background: #0c0a10;
     box-shadow: 0 0 80px rgba(0, 0, 0, 0.85);
+    touch-action: none;
   }
   /* 立绘尽量铺满：整张 contain 放左边，右边用虚化放大版补底 */
   .art-blur {
@@ -29,12 +30,15 @@
     background-repeat: no-repeat;
     filter: blur(28px) brightness(0.3) saturate(0.9);
   }
+  .art-stack { position: absolute; inset: 0; overflow: hidden; }
   .art {
-    position: absolute; inset: 0;
+    position: absolute; inset: 0; z-index: 1;
     background-image: var(--face);
     background-position: 23% 50%;
     background-size: contain;
     background-repeat: no-repeat;
+    opacity: 1;
+    transition: opacity 150ms ease;
   }
   .art::after {
     content: ""; position: absolute; inset: 0;
@@ -79,6 +83,7 @@
     position: absolute; right: 0; top: 0; bottom: 0; width: 560px;
     padding: 74px 44px 28px 30px;
     display: flex; flex-direction: column;
+    z-index: 3;
   }
   .kicker { font-size: 10px; letter-spacing: 0.3em; color: #b99a6d; }
   .name-row { display: flex; align-items: center; gap: 12px; margin: 6px 0 4px; }
@@ -137,6 +142,7 @@
     padding: 12px 14px; border-radius: 10px;
     border: 1px solid rgba(214, 176, 112, 0.16);
     background: rgba(214, 176, 112, 0.04);
+    white-space: pre-line;
   }
   .foot { margin-top: 12px; padding-top: 8px; display: flex; gap: 10px; }
   .upgrade { margin-top: auto; padding-top: 14px; display: flex; align-items: center; gap: 12px; }
@@ -160,19 +166,79 @@
   }
   .locked-tip .ic { font-size: 40px; opacity: 0.8; }
   .locked-tip p { margin: 8px 0 0; font-size: 13px; color: #e0cba4; letter-spacing: 0.08em; text-shadow: 0 2px 8px #000; }
-  body.locked .art { filter: grayscale(0.7) brightness(0.55); }
+  body.locked .art-stack .art { filter: grayscale(0.7) brightness(0.55); }
   body.locked .art-blur { filter: blur(28px) brightness(0.18) grayscale(0.6); }
   body.locked .locked-tip { display: block; }
   body.locked #tagUnlock { border-color: rgba(255, 140, 120, 0.45); color: #ffb3a3; }
+
+  #rays {
+    position: absolute; inset: 0; z-index: 2; pointer-events: none;
+    opacity: 0.12;
+    background: repeating-linear-gradient(
+      108deg,
+      transparent 0,
+      transparent 48px,
+      rgba(255, 228, 180, 0.14) 48px,
+      rgba(255, 228, 180, 0.14) 68px
+    );
+    mask-image: linear-gradient(90deg, #000 0%, #000 58%, transparent 78%);
+    -webkit-mask-image: linear-gradient(90deg, #000 0%, #000 58%, transparent 78%);
+  }
+  #dust {
+    position: absolute; inset: 0; z-index: 2; pointer-events: none; overflow: hidden;
+  }
+  #dust .dust-mote {
+    position: absolute; left: var(--x); top: var(--y);
+    width: var(--sz, 5px); height: var(--sz, 5px);
+    border-radius: 50%;
+    background: rgba(255, 220, 160, 0.38);
+    box-shadow: 0 0 12px rgba(255, 200, 120, 0.28);
+    animation: heroDust var(--dur, 15s) ease-in-out infinite;
+    animation-delay: var(--delay, 0s);
+  }
+  @keyframes heroDust {
+    0%, 100% { transform: translate(0, 0); opacity: 0.12; }
+    50% { transform: translate(20px, -30px); opacity: 0.65; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    #dust .dust-mote { animation: none; opacity: 0.2; }
+    #rays { opacity: 0.06; }
+  }
+  .mute-btn {
+    position: absolute; right: 34px; top: 26px; z-index: 5;
+    width: 44px; height: 44px;
+    border-radius: 50%; cursor: pointer; padding: 0;
+    border: 1px solid rgba(207, 169, 111, 0.45);
+    background: rgba(14, 10, 16, 0.78);
+    color: #f2ddb8; font-size: 18px; line-height: 1;
+    display: grid; place-items: center; font-family: inherit;
+  }
+  .mute-btn:hover { border-color: rgba(255, 209, 102, 0.65); color: #ffd166; }
+  .mute-btn[hidden] { display: none !important; }
 </style>
 </head>
 <body>
 <div id="app">
   <div class="art-blur"></div>
-  <div class="art" id="art"></div>
+  <div class="art-stack" id="artStack">
+    <div class="art art-a" id="artA"></div>
+    <div class="art art-b" id="artB" hidden style="opacity:0"></div>
+    <div id="rays" aria-hidden="true"></div>
+    <div id="dust" aria-hidden="true">
+      <i class="dust-mote" style="--x:12%;--y:22%;--sz:5px;--dur:14s;--delay:0s"></i>
+      <i class="dust-mote" style="--x:28%;--y:58%;--sz:4px;--dur:17s;--delay:1.1s"></i>
+      <i class="dust-mote" style="--x:42%;--y:34%;--sz:6px;--dur:13s;--delay:0.5s"></i>
+      <i class="dust-mote" style="--x:8%;--y:74%;--sz:4px;--dur:16s;--delay:2s"></i>
+      <i class="dust-mote" style="--x:36%;--y:12%;--sz:5px;--dur:18s;--delay:0.8s"></i>
+      <i class="dust-mote" style="--x:22%;--y:46%;--sz:7px;--dur:15s;--delay:1.7s"></i>
+      <i class="dust-mote" style="--x:48%;--y:68%;--sz:4px;--dur:12s;--delay:2.5s"></i>
+      <i class="dust-mote" style="--x:18%;--y:88%;--sz:5px;--dur:19s;--delay:0.3s"></i>
+    </div>
+  </div>
   <div class="tint" id="tint"></div>
 
   <a class="back" href="heroes.html">← 英雄池</a>
+  <button id="btnMute" class="mute-btn" type="button" title="音效">🔊</button>
 
   <div class="face-switch" id="faceSwitch" aria-label="切换立绘">
     <button class="fs-btn" id="fsPrev" type="button" aria-label="上一张立绘">‹</button>
@@ -222,9 +288,16 @@
   </div>
 </div>
 
+<div id="landscapeTip" hidden>
+  <p>请把手机横过来</p>
+  <button type="button" class="landscape-btn" id="landscapeDismiss">继续竖屏</button>
+</div>
+<script src="ui-qol.js"></script>
 <script src="formation.js"></script>
+<script src="combat.js"></script>
 <script src="heroes.js"></script>
 <script src="economy.js"></script>
+<script src="sfx.js"></script>
 <script>
 (function () {
   var app = document.getElementById('app');
@@ -247,12 +320,54 @@
   var appEl = document.getElementById('app');
   var faces = (h.faces && h.faces.length) ? h.faces : [h.face];
   var faceIdx = 0;
-  function setFace(i) {
-    faceIdx = (i % faces.length + faces.length) % faces.length;
-    appEl.style.setProperty('--face', 'url("' + faces[faceIdx] + '")');
-    document.getElementById('fsCount').textContent = (faceIdx + 1) + ' / ' + faces.length;
+  var switching = false;
+  var artA = document.getElementById('artA');
+  var artB = document.getElementById('artB');
+  var artFront = artA;
+  var artBack = artB;
+  faces.forEach(function (src) {
+    var im = new Image();
+    im.src = src;
+  });
+
+  function applyFaceTo(el, idx) {
+    el.style.setProperty('--face', 'url("' + faces[idx] + '")');
   }
-  setFace(0);
+
+  function setFace(i) {
+    var nextIdx = (i % faces.length + faces.length) % faces.length;
+    if (nextIdx === faceIdx || switching) return;
+    if (window.CF_SFX) CF_SFX.play('ui');
+    var reduced = window.CF_UI && CF_UI.reducedMotion();
+    appEl.style.setProperty('--face', 'url("' + faces[nextIdx] + '")');
+    document.querySelector('.art-blur').style.setProperty('--face', 'url("' + faces[nextIdx] + '")');
+    if (reduced) {
+      applyFaceTo(artFront, nextIdx);
+      faceIdx = nextIdx;
+      document.getElementById('fsCount').textContent = (faceIdx + 1) + ' / ' + faces.length;
+      return;
+    }
+    switching = true;
+    applyFaceTo(artBack, nextIdx);
+    artBack.hidden = false;
+    artBack.style.opacity = '0';
+    void artBack.offsetWidth;
+    artBack.style.opacity = '1';
+    artFront.style.opacity = '0';
+    setTimeout(function () {
+      artFront.hidden = true;
+      var swap = artFront;
+      artFront = artBack;
+      artBack = swap;
+      faceIdx = nextIdx;
+      switching = false;
+      document.getElementById('fsCount').textContent = (faceIdx + 1) + ' / ' + faces.length;
+    }, 150);
+  }
+  applyFaceTo(artA, 0);
+  appEl.style.setProperty('--face', 'url("' + faces[0] + '")');
+  document.querySelector('.art-blur').style.setProperty('--face', 'url("' + faces[0] + '")');
+  document.getElementById('fsCount').textContent = '1 / ' + faces.length;
   if (faces.length > 1) {
     document.getElementById('faceSwitch').classList.add('show');
     document.getElementById('fsPrev').addEventListener('click', function () { setFace(faceIdx - 1); });
@@ -261,26 +376,47 @@
       if (e.key === 'ArrowLeft') setFace(faceIdx - 1);
       if (e.key === 'ArrowRight') setFace(faceIdx + 1);
     });
-    var swipeX = null;
-    appEl.addEventListener('touchstart', function (e) {
-      swipeX = e.touches[0].clientX;
-    }, { passive: true });
-    appEl.addEventListener('touchend', function (e) {
-      if (swipeX === null) return;
-      var dx = e.changedTouches[0].clientX - swipeX;
-      swipeX = null;
+    var swipe = null;
+    appEl.addEventListener('pointerdown', function (e) {
+      if (!e.isPrimary) return;
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      if (e.target && e.target.closest && e.target.closest('a, button, .fs-btn')) { swipe = null; return; }
+      swipe = { id: e.pointerId, x: e.clientX, y: e.clientY };
+    });
+    window.addEventListener('pointerup', function (e) {
+      if (!swipe || e.pointerId !== swipe.id) return;
+      var dx = e.clientX - swipe.x;
+      var dy = e.clientY - swipe.y;
+      swipe = null;
+      if (Math.abs(dy) > Math.abs(dx)) return;
       if (Math.abs(dx) > 40) setFace(faceIdx + (dx < 0 ? 1 : -1));
-    }, { passive: true });
+    });
+    window.addEventListener('pointercancel', function (e) {
+      if (swipe && e.pointerId === swipe.id) swipe = null;
+    });
   }
   document.getElementById('tint').className = 'tint q-' + h.q;
   document.getElementById('name').textContent = h.name;
   document.getElementById('role').textContent = h.role;
   document.getElementById('tagQ').textContent = h.q + ' 品质';
+  document.getElementById('tagQ').title = '品质档位 ' + h.q;
   document.getElementById('tagUnlock').textContent = unlocked ? '已解锁' : '未解锁 · ' + HeroPool.lockText(id);
+  document.getElementById('tagUnlock').title = unlocked ? '已加入英雄池' : HeroPool.lockText(id);
   document.getElementById('atk').textContent = h.atk || '—';
   document.getElementById('hp').textContent = h.hp || '—';
   document.getElementById('qv').textContent = h.q;
-  document.getElementById('desc').textContent = h.desc;
+  function rageDescFor(heroId) {
+    var cf = window.CF && CF.HEROES[heroId];
+  var C = window.CardFight;
+    if (!cf || !cf.rageSkill || !C) return '';
+    if (cf.rageSkill === 'back') return '怒气 · 落日狙击：造成 300% 攻击伤害（后排目标）。';
+    if (cf.rageSkill === 'guard') return '怒气 · 磐石架势：本回合防御 +' + C.GUARD_DEF + '。';
+    if (cf.rageSkill === 'execute') return '怒气 · 斩杀追击：击杀后追打剩余生命最低的目标。';
+    if (cf.rageSkill === 'heal-row') return '怒气 · 月华治愈：同排每人恢复 ' + Math.round((C.HEAL_RATIO || 0.25) * 100) + '% 最大生命。';
+    return '';
+  }
+  var skillLine = rageDescFor(id);
+  document.getElementById('desc').textContent = h.desc + (skillLine ? '\n' + skillLine : '');
 
   /* 等级：只能花金币升（战斗只给金币，不给经验） */
   var btnUp = document.getElementById('btnUp');
@@ -289,9 +425,15 @@
   function refreshLevel() {
     var lv = window.ECO ? ECO.levelOf(id) : h.lv;
     document.getElementById('tagLv').textContent = 'Lv.' + lv;
+    document.getElementById('tagLv').title = '英雄等级 Lv.' + lv;
     document.getElementById('lv').innerHTML = lv + '<small>级</small>';
     if (window.ECO) {
       goldVal.textContent = ECO.gold();
+      if (lv >= ECO.MAX_LV) {
+        btnUp.textContent = '已满级';
+        btnUp.disabled = true;
+        return;
+      }
       var cost = ECO.cost(id);
       btnUp.textContent = unlocked ? ('升级 · ' + cost + ' 金币') : '未解锁';
       btnUp.disabled = !unlocked;
@@ -311,6 +453,9 @@
       return;
     }
     refreshLevel();
+    btnUp.textContent = '已升级 · Lv.' + r.lv;
+    if (window.CF_SFX) CF_SFX.play('pick');
+    setTimeout(refreshLevel, 1200);
   });
 
   var equip = document.getElementById('equip');
@@ -342,6 +487,11 @@
   }
 
   document.title = '卡牌战斗 · ' + h.name;
+
+  setTimeout(function () {
+    var btn = document.getElementById('btnMute');
+    if (btn && !window.CF_SFX) btn.hidden = true;
+  }, 200);
 })();
 </script>
 </body>

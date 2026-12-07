@@ -109,23 +109,29 @@
     ];
   }
 
+  function sanitizeFormation(arr) {
+    if (!Array.isArray(arr)) return [];
+    var seenSlot = {};
+    var seenHero = {};
+    var out = [];
+    arr.forEach(function (it) {
+      if (!it || out.length >= HERO_ORDER.length) return;
+      var id = HERO_ID_ALIAS[it.hero] || it.hero;
+      if (!HEROES[id] || seenHero[id]) return;
+      var slot = parseInt(it.slot, 10);
+      if (!(slot >= 1 && slot <= 5) || seenSlot[slot]) return;
+      seenSlot[slot] = true;
+      seenHero[id] = true;
+      out.push({ hero: id, slot: slot });
+    });
+    return out;
+  }
+
   function loadFormation() {
     try {
       var raw = global.localStorage.getItem(FORM_KEY);
       if (!raw) return defaultFormation();
-      var arr = JSON.parse(raw);
-      if (!Array.isArray(arr) || !arr.length) return defaultFormation();
-      var seenSlot = {};
-      var out = [];
-      arr.forEach(function (it) {
-        if (!it) return;
-        var id = HERO_ID_ALIAS[it.hero] || it.hero;
-        if (!HEROES[id]) return;
-        var slot = parseInt(it.slot, 10);
-        if (!(slot >= 1 && slot <= 5) || seenSlot[slot]) return;
-        seenSlot[slot] = true;
-        out.push({ hero: id, slot: slot });
-      });
+      var out = sanitizeFormation(JSON.parse(raw));
       return out.length ? out : defaultFormation();
     } catch (e) {
       return defaultFormation();
@@ -133,8 +139,12 @@
   }
 
   function saveFormation(list) {
+    var out = sanitizeFormation(list);
+    if (!out.length) out = defaultFormation();
     try {
-      global.localStorage.setItem(FORM_KEY, JSON.stringify(list));
+      var json = JSON.stringify(out);
+      if (global.localStorage.getItem(FORM_KEY) === json) return false;
+      global.localStorage.setItem(FORM_KEY, json);
       return true;
     } catch (e) {
       return false;

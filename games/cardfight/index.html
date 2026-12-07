@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>卡牌战斗 · 关卡</title>
 <link rel="stylesheet" href="theme.css">
 <style>
@@ -13,6 +13,8 @@
     color: #f4e7d2;
     font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
     -webkit-user-select: none; user-select: none;
+    overscroll-behavior: none;
+    touch-action: none;
   }
   #app {
     position: absolute; left: 50%; top: 50%;
@@ -20,7 +22,26 @@
     transform-origin: center center;
     background: radial-gradient(120% 90% at 50% 0%, #2a2143 0%, #1a1220 55%, #0d0a12 100%);
     box-shadow: 0 0 80px rgba(0, 0, 0, 0.85);
+    touch-action: none;
   }
+  #stageScene {
+    position: absolute; inset: 0; z-index: 0; overflow: hidden; pointer-events: none;
+  }
+  #stageScene .stage-scene-veil {
+    position: absolute; inset: 0; z-index: 2;
+    background: radial-gradient(120% 90% at 50% 0%, rgba(26, 18, 32, 0.12) 0%, rgba(13, 10, 18, 0.32) 55%, rgba(6, 4, 10, 0.5) 100%);
+    pointer-events: none;
+  }
+  #stageScene img {
+    position: absolute; inset: 0; width: 100%; height: 100%;
+    object-fit: cover;
+    filter: blur(2px) brightness(0.95) saturate(1.02);
+    opacity: 0;
+    transition: opacity 180ms ease;
+    pointer-events: none;
+  }
+  #stageScene img.scene-on { opacity: 1; }
+  .board, .board-stage { touch-action: none; }
   .glow {
     position: absolute; left: 50%; top: -180px; width: 900px; height: 520px;
     transform: translateX(-50%);
@@ -31,6 +52,7 @@
     position: relative; z-index: 2;
     display: flex; align-items: center; justify-content: space-between;
     padding: 26px 34px 10px;
+    text-shadow: 0 2px 12px rgba(0, 0, 0, 0.85);
   }
   .brand { display: flex; align-items: baseline; gap: 14px; }
   .brand h1 { margin: 0; font-size: 26px; letter-spacing: 0.18em; color: #f6e2bb; }
@@ -78,7 +100,14 @@
   .lv:hover { transform: translateY(-2px); border-color: rgba(255, 209, 102, 0.45); box-shadow: 0 8px 20px rgba(0,0,0,0.4); }
   .lv .no { font-size: 20px; font-weight: 800; color: #f2ddb8; letter-spacing: 0.04em; }
   .lv .nm { margin-top: 2px; font-size: 10px; color: #9f8d75; letter-spacing: 0.06em; }
-  .lv .cnt { margin-top: 8px; font-size: 10px; color: #8f7d67; }
+  .lv .ch { margin-top: 4px; font-size: 9px; color: #b99a6d; letter-spacing: 0.04em; line-height: 1.35; }
+  .lv .cnt { margin-top: 4px; font-size: 9px; color: #8f7d67; line-height: 1.35; }
+  .lv .rew { margin-top: 3px; font-size: 9px; color: #c8ae86; }
+  .lv.enter { opacity: 1; animation: lvIn 0.38s ease backwards; }
+  @keyframes lvIn {
+    from { opacity: 0; transform: translateY(6px); }
+    to { opacity: 1; transform: none; }
+  }
   .lv .mark {
     position: absolute; right: 9px; top: 9px; font-size: 11px;
   }
@@ -86,7 +115,23 @@
   .lv.cleared .mark { color: #8ee08f; }
   .lv.locked { opacity: 0.45; cursor: not-allowed; filter: grayscale(0.4); }
   .lv.locked .mark { color: #7f7162; }
-  .lv.current { border-color: rgba(255, 209, 102, 0.75); box-shadow: 0 0 0 1px rgba(255, 209, 102, 0.25), 0 0 24px rgba(255, 209, 102, 0.16); }
+  .lv.current {
+    border-color: rgba(255, 209, 102, 0.85);
+    box-shadow:
+      0 0 0 1px rgba(255, 209, 102, 0.35),
+      0 0 22px rgba(255, 209, 102, 0.22),
+      0 0 36px rgba(255, 180, 60, 0.28);
+  }
+  .mute-btn {
+    width: 44px; height: 44px; flex: 0 0 44px; margin-left: 10px;
+    border-radius: 50%; cursor: pointer; padding: 0;
+    border: 1px solid rgba(207, 169, 111, 0.45);
+    background: rgba(14, 10, 16, 0.78);
+    color: #f2ddb8; font-size: 18px; line-height: 1;
+    display: grid; place-items: center; font-family: inherit;
+  }
+  .mute-btn:hover { border-color: rgba(255, 209, 102, 0.65); color: #ffd166; }
+  .mute-btn[hidden] { display: none !important; }
 
   .team { padding: 16px 16px 14px; display: flex; flex-direction: column; }
   .team-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 14px; }
@@ -112,6 +157,7 @@
   .hero-row .meta { flex: 1; min-width: 0; }
   .hero-row .nm { font-size: 13px; font-weight: 700; }
   .hero-row .pos { font-size: 10px; color: #b99a6d; margin-top: 2px; }
+  .hero-row .statline { font-size: 9px; color: #8f7d67; margin-top: 2px; letter-spacing: 0.04em; }
   .btn.link { display: grid; place-items: center; text-decoration: none; }
   .team-actions .btn { font-family: inherit; }
   .team-actions { margin-top: auto; display: flex; flex-direction: column; gap: 8px; }
@@ -179,6 +225,19 @@
   }
   .slot.hot { border-color: #ffd166; box-shadow: 0 0 0 2px rgba(255, 209, 102, 0.35), 0 0 24px rgba(255, 209, 102, 0.35); }
   .slot.filled { border-style: solid; border-color: rgba(255, 209, 102, 0.35); }
+  .slot .rowtag { display: block; font-size: 8px; color: rgba(190, 210, 240, 0.75); margin-top: 1px; }
+  .slot.pick-target { border-color: rgba(142, 224, 143, 0.65); }
+  .tray-card.picked, .bunit.picked { box-shadow: 0 0 0 2px #ffd166, 0 0 18px rgba(255, 209, 102, 0.35); }
+  .ed-toast {
+    position: absolute; left: 50%; bottom: 30px; z-index: 30;
+    transform: translateX(-50%);
+    padding: 8px 18px; border-radius: 999px;
+    background: rgba(18, 12, 14, 0.92);
+    border: 1px solid rgba(142, 224, 143, 0.45);
+    color: #8ee08f; font-size: 12px; letter-spacing: 0.08em;
+    pointer-events: none; opacity: 0; transition: opacity 0.15s;
+  }
+  .ed-toast.show { opacity: 1; }
 
   .bunit {
     position: absolute; transform: translateX(-50%);
@@ -232,6 +291,11 @@
 </head>
 <body>
 <div id="app">
+  <div id="stageScene" aria-hidden="true">
+    <img id="stageSceneA" alt="" decoding="async" draggable="false">
+    <img id="stageSceneB" alt="" decoding="async" draggable="false" hidden>
+    <div class="stage-scene-veil"></div>
+  </div>
   <div class="glow"></div>
 
   <header>
@@ -240,9 +304,10 @@
       <small>STAGE SELECT</small>
     </div>
     <div class="head-right">
-      <div class="progress">等级 <b id="lvText">Lv.0</b></div>
-      <div class="progress">金币 <b id="goldText">0</b></div>
-      <div class="progress">进度 <b id="progText">0 / 20</b></div>
+      <div class="progress" id="pillLv" title="初始拥有英雄中的最高等级">等级 <b id="lvText">Lv.0</b></div>
+      <div class="progress" id="pillGold" title="用于英雄升级的金币">金币 <b id="goldText">0</b></div>
+      <div class="progress" id="pillProg" title="已通关关卡数">进度 <b id="progText">已通关 0 / 20</b></div>
+      <button id="btnMute" class="mute-btn" type="button" title="音效">🔊</button>
       <a class="hub" href="../../index.html">游戏库</a>
     </div>
   </header>
@@ -292,12 +357,19 @@
       </div>
     </div>
   </div>
+  <div class="ed-toast" id="edToast">已保存</div>
 </div>
 
+<div id="landscapeTip" hidden>
+  <p>请把手机横过来</p>
+  <button type="button" class="landscape-btn" id="landscapeDismiss">继续竖屏</button>
+</div>
+<script src="ui-qol.js"></script>
 <script src="formation.js"></script>
 <script src="levels.js"></script>
 <script src="heroes.js"></script>
 <script src="economy.js"></script>
+<script src="sfx.js"></script>
 <script>
 (function () {
   'use strict';
@@ -312,43 +384,128 @@
   var formation = CF.loadFormation();
   var draft = null;         // 布阵中的临时阵容
   var drag = null;          // { hero, fromSlot, ghost }
+  var pendingPtr = null;    // 点击/拖拽分界：移动超阈值（鼠标6/触摸12）才算拖
+  var pickHero = null;      // 点选落位：当前选中的英雄 id
+  var levelsAnimated = false;
+  var stageSceneA = document.getElementById('stageSceneA');
+  var stageSceneB = document.getElementById('stageSceneB');
+  var stageSceneId = null;
+
+  function sceneAssetPath(sceneId) {
+    return 'assets/scenes/' + sceneId + '.webp';
+  }
+
+  function setStageScene(sceneId, instant) {
+    if (!sceneId || !stageSceneA || !stageSceneB) return;
+    if (sceneId === stageSceneId && !instant) return;
+    var path = sceneAssetPath(sceneId);
+    var reduced = window.CF_UI && CF_UI.reducedMotion();
+    if (instant || reduced || !stageSceneId) {
+      stageSceneA.src = path;
+      stageSceneA.classList.add('scene-on');
+      stageSceneA.hidden = false;
+      stageSceneB.classList.remove('scene-on');
+      stageSceneB.hidden = true;
+      stageSceneId = sceneId;
+      return;
+    }
+    var front = stageSceneA.classList.contains('scene-on') ? stageSceneA : stageSceneB;
+    var back = front === stageSceneA ? stageSceneB : stageSceneA;
+    back.src = path;
+    back.hidden = false;
+    void back.offsetWidth;
+    back.classList.add('scene-on');
+    front.classList.remove('scene-on');
+    setTimeout(function () {
+      if (!front.classList.contains('scene-on')) front.hidden = true;
+    }, 190);
+    stageSceneId = sceneId;
+  }
+
+  function preloadStageScenes() {
+    var list = (window.CF && CF.SCENES) ? CF.SCENES : [];
+    list.forEach(function (id) {
+      var im = new Image();
+      im.src = sceneAssetPath(id);
+    });
+  }
 
   function fit() {
     var s = Math.min(window.innerWidth / 1280, window.innerHeight / 720);
     app.style.transform = 'translate(-50%, -50%) scale(' + s + ')';
+    // 拖拽中缩放变化：落点缓存跟着刷新，避免地址栏收起后落点偏
+    if (drag) drag.boardRect = boardStage.getBoundingClientRect();
   }
   window.addEventListener('resize', fit);
   fit();
+
+  function enemySummary(lv) {
+    var counts = {};
+    lv.enemies.forEach(function (e) {
+      var name = CF.MONSTERS[e.art].name;
+      counts[name] = (counts[name] || 0) + 1;
+    });
+    return Object.keys(counts).map(function (n) { return n + ' ×' + counts[n]; }).join('、');
+  }
+
+  function goBattle(levelId) {
+    location.href = 'battle.html?level=' + levelId;
+  }
 
   /* ---------------- 关卡列表 ---------------- */
   function renderLevels() {
     var grid = document.getElementById('levelGrid');
     var prog = CF.loadProgress();
+    var reduced = window.CF_UI && CF_UI.reducedMotion();
+    var animate = !reduced && !levelsAnimated;
     grid.innerHTML = '';
-    CF.LEVELS.forEach(function (lv) {
+    CF.LEVELS.forEach(function (lv, idx) {
       var cleared = prog.cleared.indexOf(lv.id) >= 0;
       var unlocked = CF.isUnlocked(lv.id);
       var d = document.createElement('div');
       d.className = 'lv' + (cleared ? ' cleared' : '') + (unlocked ? '' : ' locked') +
-        (lv.id === currentLevel ? ' current' : '');
+        (lv.id === currentLevel ? ' current' : '') + (animate ? ' enter' : '');
+      if (animate && idx < 10) d.style.animationDelay = (idx * 45) + 'ms';
+      if (unlocked) {
+        d.setAttribute('tabindex', '0');
+        d.setAttribute('role', 'button');
+      }
+      var reward = window.ECO ? ECO.stageReward(lv.id) : '';
       d.innerHTML =
         '<div class="no">' + String(lv.id).padStart(2, '0') + '</div>' +
         '<div class="nm">' + lv.name + '</div>' +
-        '<div class="cnt">敌方 ' + lv.enemies.length + ' 人</div>' +
+        '<div class="ch">第 ' + lv.chapter + ' 章 · ' + lv.chapterName + '</div>' +
+        '<div class="cnt">' + enemySummary(lv) + '</div>' +
+        (reward ? '<div class="rew">金币 +' + reward + '</div>' : '') +
         '<div class="mark">' + (cleared ? '★' : unlocked ? '' : '🔒') + '</div>';
       d.addEventListener('click', function () {
         if (!unlocked) return;
+        if (window.CF_SFX) CF_SFX.play('ui');
         currentLevel = lv.id;
         renderLevels();
         renderTeam();
       });
       d.addEventListener('dblclick', function () {
-        if (unlocked) location.href = 'battle.html?level=' + lv.id;
+        if (unlocked) goBattle(lv.id);
+      });
+      d.addEventListener('keydown', function (e) {
+        if (!unlocked) return;
+        if (e.key === 'Enter') {
+          currentLevel = lv.id;
+          renderLevels();
+          renderTeam();
+        } else if (e.key === ' ' || e.key === 'Spacebar') {
+          e.preventDefault();
+          goBattle(lv.id);
+        }
       });
       grid.appendChild(d);
     });
     var clearedCount = prog.cleared.length;
-    document.getElementById('progText').textContent = clearedCount + ' / ' + CF.LEVELS.length;
+    document.getElementById('progText').textContent = '已通关 ' + clearedCount + ' / ' + CF.LEVELS.length;
+    var curLv = CF.levelById(currentLevel);
+    if (curLv && curLv.scene) setStageScene(curLv.scene, false);
+    levelsAnimated = true;
   }
 
   /* ---------------- 队伍 ---------------- */
@@ -366,7 +523,8 @@
         '<span class="thumb" style="background-image:url(\'' + (db.face || h.img) + '\')"></span>' +
         '<div class="meta"><div class="nm q-name">' + h.name + '</div>' +
         '<div class="pos">Lv.' + hl + ' · ' + it.slot + ' 号位 · ' +
-          (it.slot <= 2 ? '前排' : '后排') + '</div></div>' +
+          (it.slot <= 2 ? '前排' : '后排') + '</div>' +
+        '<div class="statline">攻 ' + h.atk + ' · 血 ' + h.hp + '</div></div>' +
         '<span class="arrow">›</span>';
       list.appendChild(row);
     });
@@ -385,15 +543,64 @@
   /* ---------------- 布阵 ---------------- */
   function openEditor() {
     draft = formation.map(function (x) { return { hero: x.hero, slot: x.slot }; });
+    pickHero = null;
     document.getElementById('editor').hidden = false;
     renderBoard();
     renderTray();
   }
 
-  function closeEditor() {
+  function closeEditor(restore) {
+    if (restore && formation) {
+      draft = formation.map(function (x) { return { hero: x.hero, slot: x.slot }; });
+    }
     document.getElementById('editor').hidden = true;
     draft = null;
+    pickHero = null;
     killGhost();
+    clearPendingPtr();
+  }
+
+  function clearPickUi() {
+    pickHero = null;
+    Array.prototype.forEach.call(document.querySelectorAll('.picked'), function (n) {
+      n.classList.remove('picked');
+    });
+    Array.prototype.forEach.call(boardSlots.querySelectorAll('.pick-target'), function (n) {
+      n.classList.remove('pick-target');
+    });
+  }
+
+  function setPick(hero) {
+    clearPickUi();
+    pickHero = hero;
+    var trayCard = tray.querySelector('.tray-card[data-hero="' + hero + '"]');
+    var unit = boardUnits.querySelector('.bunit[data-hero="' + hero + '"]');
+    if (trayCard) trayCard.classList.add('picked');
+    if (unit) unit.classList.add('picked');
+    Array.prototype.forEach.call(boardSlots.children, function (n) {
+      n.classList.add('pick-target');
+    });
+  }
+
+  function placePickAt(slot) {
+    if (!pickHero || !draft) return;
+    var hero = pickHero;
+    var fromItem = draft.filter(function (x) { return x.hero === hero; })[0];
+    var from = fromItem ? fromItem.slot : null;
+    var occupant = draft.filter(function (x) { return x.slot === slot; })[0];
+    if (occupant && occupant.hero === hero) { clearPickUi(); return; }
+    if (from == null) {
+      draft = draft.filter(function (x) { return x.hero !== hero && x.slot !== slot; });
+      draft.push({ hero: hero, slot: slot });
+    } else {
+      var self = draft.filter(function (x) { return x.hero === hero; })[0];
+      if (occupant) occupant.slot = self.slot;
+      self.slot = slot;
+    }
+    draft = draft.filter(function (x) { return x.slot > 0; });
+    clearPickUi();
+    renderBoard();
+    renderTray();
   }
 
   function slotsOf(list) {
@@ -426,7 +633,7 @@
       n.style.height = (CF.BODY_H * es) + 'px';
       n.style.opacity = '0.32';
       n.style.pointerEvents = 'none';
-      n.innerHTML = '<img src="' + m.img + '" alt="" draggable="false">' +
+      n.innerHTML = '<img src="' + m.img + '" alt="" draggable="false" loading="lazy" decoding="async">' +
         '<div class="tag">' + m.name + ' · ' + e.slot + '</div>';
       boardUnits.appendChild(n);
     });
@@ -440,7 +647,8 @@
       d.style.bottom = p.bottom + 'px';
       d.style.width = (96 * s) + 'px';
       d.style.height = (96 * s * CF.FLOOR_RATIO) + 'px';
-      d.textContent = no;
+      d.innerHTML = String(no) + '<span class="rowtag">' + (no <= 2 ? '前排' : '后排') + '</span>';
+      d.addEventListener('pointerdown', onSlotPointerDown);
       boardSlots.appendChild(d);
     }
     draft.forEach(function (it) {
@@ -454,11 +662,11 @@
       el.style.left = p.left + 'px';
       el.style.bottom = p.bottom + 'px';
       el.style.height = (CF.BODY_H * s) + 'px';
-      el.innerHTML = '<img src="' + h.img + '" alt="" draggable="false">' +
+      el.innerHTML = '<img src="' + h.img + '" alt="" draggable="false" loading="lazy" decoding="async">' +
         '<div class="tag">' + h.name + ' · ' + it.slot + '</div>';
+      if (pickHero === it.hero) el.classList.add('picked');
       el.addEventListener('pointerdown', function (e) {
-        e.preventDefault();
-        startDrag(e, it.hero, it.slot);
+        beginPointer(e, it.hero, it.slot, el);
       });
       boardUnits.appendChild(el);
     });
@@ -474,34 +682,142 @@
       var db = (window.HERO_DB && HERO_DB[id]) || { q: 'A', lv: 1 };
       var used = draft.filter(function (x) { return x.hero === id; })[0];
       var card = document.createElement('div');
-      card.className = 'tray-card q-' + db.q + (used ? ' placed' : '');
-      card.innerHTML = '<img src="' + h.img + '" alt="" draggable="false">' +
+      card.className = 'tray-card q-' + db.q + (used ? ' placed' : '') + (pickHero === id ? ' picked' : '');
+      card.dataset.hero = id;
+      card.innerHTML = '<img src="' + h.img + '" alt="" draggable="false" loading="lazy" decoding="async">' +
         '<div class="nm q-name">' + h.name + '</div>' +
         '<div class="used">' + (used ? used.slot + ' 号位' : '未上场') + '</div>';
       card.addEventListener('pointerdown', function (e) {
-        e.preventDefault();
-        if (used) { startDrag(e, id, used.slot); return; }
-        startDrag(e, id, null);
+        beginPointer(e, id, used ? used.slot : null, card);
       });
       tray.appendChild(card);
     });
   }
 
   /* ---------------- 拖拽 ---------------- */
-  function startDrag(e, hero, fromSlot) {
+  function preventCtxWhileDrag(e) {
+    if (drag) e.preventDefault();
+  }
+
+  function detachDragListeners() {
+    window.removeEventListener('pointermove', onMove);
+    window.removeEventListener('pointerup', onUp);
+    window.removeEventListener('pointercancel', onCancel);
+    window.removeEventListener('lostpointercapture', onLostCapture);
+    window.removeEventListener('blur', killGhost);
+    document.removeEventListener('contextmenu', preventCtxWhileDrag, true);
+  }
+
+  function clearPendingPtr() {
+    if (!pendingPtr) return;
+    detachPendingListeners();
+    pendingPtr = null;
+  }
+
+  function detachPendingListeners() {
+    window.removeEventListener('pointermove', onPendingMove);
+    window.removeEventListener('pointerup', onPendingUp);
+    window.removeEventListener('pointercancel', onPendingCancel);
+    window.removeEventListener('blur', clearPendingPtr);
+  }
+
+  function beginPointer(e, hero, fromSlot, captureTarget) {
+    if (drag) return;
+    if (e.isPrimary === false) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    e.preventDefault();
+    clearPendingPtr();
+    pendingPtr = {
+      hero: hero,
+      fromSlot: fromSlot,
+      x: e.clientX,
+      y: e.clientY,
+      pointerId: e.pointerId,
+      captureTarget: captureTarget,
+      slop: e.pointerType === 'touch' ? 12 : 6,
+      moved: false
+    };
+    if (captureTarget.setPointerCapture) {
+      try { captureTarget.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+    }
+    window.addEventListener('pointermove', onPendingMove);
+    window.addEventListener('pointerup', onPendingUp);
+    window.addEventListener('pointercancel', onPendingCancel);
+    window.addEventListener('blur', clearPendingPtr);
+  }
+
+  function onPendingMove(e) {
+    if (!pendingPtr || e.pointerId !== pendingPtr.pointerId) return;
+    var dx = e.clientX - pendingPtr.x;
+    var dy = e.clientY - pendingPtr.y;
+    if (Math.hypot(dx, dy) < pendingPtr.slop) return;
+    pendingPtr.moved = true;
+    var p = pendingPtr;
+    clearPendingPtr();
+    startDragFromPending(e, p.hero, p.fromSlot, p.captureTarget);
+  }
+
+  function onPendingUp(e) {
+    if (!pendingPtr || e.pointerId !== pendingPtr.pointerId) return;
+    var p = pendingPtr;
+    clearPendingPtr();
+    if (!p.moved) handleTapPick(p.hero);
+  }
+
+  function onPendingCancel(e) {
+    if (!pendingPtr || e.pointerId !== pendingPtr.pointerId) return;
+    clearPendingPtr();
+  }
+
+  function onSlotPointerDown(e) {
+    if (e.isPrimary === false) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    var slot = parseInt(e.currentTarget.dataset.slot, 10);
+    if (pickHero) placePickAt(slot);
+  }
+
+  function handleTapPick(hero) {
+    if (pickHero === hero) { clearPickUi(); return; }
+    setPick(hero);
+  }
+
+  function startDragFromPending(e, hero, fromSlot, captureTarget) {
+    startDrag(e, hero, fromSlot, captureTarget);
+  }
+
+  function startDrag(e, hero, fromSlot, captureTarget) {
+    if (drag) return;
+    clearPickUi();
     var h = CF.HEROES[hero];
     var g = document.createElement('div');
     g.id = 'ghost';
-    g.innerHTML = '<img src="' + h.img + '" style="height:' + 150 + 'px">' +
+    g.innerHTML = '<img src="' + h.img + '" alt="" draggable="false" decoding="async" style="height:' + 150 + 'px">' +
       '<div class="cap">' + h.name + '</div>';
     document.body.appendChild(g);
-    drag = { hero: hero, fromSlot: fromSlot, ghost: g };
-    moveGhost(e.clientX, e.clientY);
     var placed = boardUnits.querySelector('.bunit[data-hero="' + hero + '"]');
     if (placed) placed.classList.add('dragging');
+    drag = {
+      hero: hero,
+      fromSlot: fromSlot,
+      ghost: g,
+      pointerId: e.pointerId,
+      placed: placed,
+      boardRect: boardStage.getBoundingClientRect(),
+      captureTarget: captureTarget || e.currentTarget
+    };
+    if (drag.captureTarget.setPointerCapture) {
+      try { drag.captureTarget.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+    }
+    moveGhost(e.clientX, e.clientY);
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
-    highlight(true);
+    window.addEventListener('pointercancel', onCancel);
+    window.addEventListener('lostpointercapture', onLostCapture);
+    window.addEventListener('blur', killGhost);
+    document.addEventListener('contextmenu', preventCtxWhileDrag, true);
+    highlightAt(e.clientX, e.clientY, drag.boardRect);
   }
 
   function moveGhost(x, y) {
@@ -511,18 +827,40 @@
   }
 
   function killGhost() {
-    if (drag && drag.ghost) drag.ghost.remove();
+    clearPendingPtr();
+    if (!drag) return;
+    var d = drag;
     drag = null;
-    highlight(false);
-    window.removeEventListener('pointermove', onMove);
-    window.removeEventListener('pointerup', onUp);
+    if (d.ghost) d.ghost.remove();
+    if (d.placed) d.placed.classList.remove('dragging');
+    if (d.captureTarget && d.captureTarget.releasePointerCapture) {
+      try { d.captureTarget.releasePointerCapture(d.pointerId); } catch (err) { /* ignore */ }
+    }
+    highlightAt(0, 0, null);
+    detachDragListeners();
   }
 
-  function onMove(e) { moveGhost(e.clientX, e.clientY); }
+  function onMove(e) {
+    if (!drag || e.pointerId !== drag.pointerId) return;
+    e.preventDefault();
+    moveGhost(e.clientX, e.clientY);
+    highlightAt(e.clientX, e.clientY, drag.boardRect);
+  }
+
+  function onLostCapture(e) {
+    if (!drag || e.pointerId !== drag.pointerId) return;
+    killGhost();
+  }
+
+  /* 系统手势/滚动抢走指针：只收摊，不落位 */
+  function onCancel(e) {
+    if (!drag || e.pointerId !== drag.pointerId) return;
+    killGhost();
+  }
 
   function onUp(e) {
-    if (!drag) return;
-    var slot = slotAt(e.clientX, e.clientY);
+    if (!drag || e.pointerId !== drag.pointerId) return;
+    var slot = slotAt(e.clientX, e.clientY, drag.boardRect);
     var hero = drag.hero;
     var from = drag.fromSlot;
     killGhost();
@@ -531,12 +869,11 @@
     var occupant = draft.filter(function (x) { return x.slot === slot; })[0];
     if (occupant && occupant.hero === hero) { renderBoard(); renderTray(); return; }
     if (from == null) {
-      // 从托盘拖进来：占位的人被挤下场
       draft = draft.filter(function (x) { return x.hero !== hero && x.slot !== slot; });
       draft.push({ hero: hero, slot: slot });
     } else {
       var self = draft.filter(function (x) { return x.hero === hero; })[0];
-      if (occupant) occupant.slot = self.slot;   // 换位
+      if (occupant) occupant.slot = self.slot;
       self.slot = slot;
     }
     draft = draft.filter(function (x) { return x.slot > 0; });
@@ -544,8 +881,7 @@
     renderTray();
   }
 
-  function slotAt(clientX, clientY) {
-    var rect = boardStage.getBoundingClientRect();
+  function slotAt(clientX, clientY, rect) {
     var scale = rect.width / 1280;
     var wx = (clientX - rect.left) / scale;
     var wy = (clientY - rect.top) / scale;
@@ -560,23 +896,62 @@
     return bestD <= 190 ? best : null;
   }
 
-  function highlight(on) {
-    Array.prototype.forEach.call(boardSlots.children, function (n) {
-      n.classList.toggle('hot', !!on);
-    });
+  function highlightAt(clientX, clientY, rect) {
+    Array.prototype.forEach.call(boardSlots.children, function (n) { n.classList.remove('hot'); });
+    if (!rect) return;
+    var slot = slotAt(clientX, clientY, rect);
+    if (!slot) return;
+    var el = boardSlots.querySelector('[data-slot="' + slot + '"]');
+    if (el) el.classList.add('hot');
   }
 
-  document.getElementById('btnFormation').addEventListener('click', openEditor);
-  document.getElementById('btnCancel').addEventListener('click', closeEditor);
+  document.getElementById('btnFormation').addEventListener('click', function () {
+    if (window.CF_SFX) CF_SFX.play('ui');
+    openEditor();
+  });
+  document.getElementById('btnCancel').addEventListener('click', function () { closeEditor(true); });
   document.getElementById('btnSave').addEventListener('click', function () {
     formation = draft.map(function (x) { return { hero: x.hero, slot: x.slot }; });
-    CF.saveFormation(formation);
-    closeEditor();
+    var saved = CF.saveFormation(formation);
+    var toast = document.getElementById('edToast');
+    if (toast) {
+      toast.textContent = saved ? '已保存' : '已保存（无变化）';
+      toast.classList.add('show');
+      setTimeout(function () { toast.classList.remove('show'); }, 1000);
+    }
+    if (window.CF_SFX) CF_SFX.play('pick');
+    closeEditor(false);
     renderTeam();
   });
 
+  document.addEventListener('keydown', function (e) {
+    var edOpen = !document.getElementById('editor').hidden;
+    if (edOpen && e.key === 'Escape') {
+      e.preventDefault();
+      closeEditor(true);
+      return;
+    }
+    if (e.key === 'Escape' && pickHero) clearPickUi();
+  });
+
+  document.getElementById('editor').addEventListener('pointerdown', function (e) {
+    if (e.target === document.getElementById('editor')) clearPickUi();
+  });
+  board.addEventListener('pointerdown', function (e) {
+    if (e.target === board || e.target === boardStage || e.target.classList.contains('board-floor')) {
+      clearPickUi();
+    }
+  });
+
+  var initLv = CF.levelById(currentLevel);
+  if (initLv && initLv.scene) setStageScene(initLv.scene, true);
   renderLevels();
   renderTeam();
+  setTimeout(preloadStageScenes, 0);
+  setTimeout(function () {
+    var btn = document.getElementById('btnMute');
+    if (btn && !window.CF_SFX) btn.hidden = true;
+  }, 200);
   if (/[?&]edit=1/.test(location.search)) openEditor();
 })();
 </script>

@@ -64,3 +64,61 @@
 .q-glow { box-shadow: 0 0 var(--qglow-r, 12px) var(--qglow), 0 12px 28px rgba(0, 0, 0, 0.45); }
 
 .q-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--qc); box-shadow: 0 0 8px var(--qglow); }
+
+/* ---------- 四页通用 QoL ---------- */
+button, .btn, a.btn, a.hub, a.back, .lv, .card, .tray-card {
+  touch-action: manipulation;
+}
+:focus { outline: none; }
+:focus-visible {
+  outline: 2px solid #ffd166;
+  outline-offset: 2px;
+}
+
+html.cf-page-enter body {
+  animation: cfPageFade 120ms ease-out both;
+}
+@keyframes cfPageFade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+#landscapeTip {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  gap: 16px;
+  padding: 24px;
+  background: rgba(6, 4, 10, 0.92);
+  color: #f4e7d2;
+  text-align: center;
+  font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
+}
+#landscapeTip[hidden] { display: none; }
+#landscapeTip p { margin: 0; font-size: 18px; letter-spacing: 0.12em; }
+#landscapeTip .landscape-btn {
+  min-height: 44px;
+  padding: 0 22px;
+  border-radius: 999px;
+  border: 1px solid rgba(217, 176, 106, 0.45);
+  background: linear-gradient(180deg, rgba(63, 38, 28, 0.94), rgba(34, 20, 16, 0.94));
+  color: #f2ddb8;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  cursor: pointer;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html.cf-page-enter body { animation: none; }
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

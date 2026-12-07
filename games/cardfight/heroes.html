@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>卡牌战斗 · 英雄池</title>
 <link rel="stylesheet" href="theme.css">
 <style>
@@ -12,6 +12,8 @@
     background: var(--bg); color: var(--text);
     font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
     -webkit-user-select: none; user-select: none;
+    overscroll-behavior: none;
+    touch-action: none;
   }
   #app {
     position: absolute; left: 50%; top: 50%;
@@ -19,6 +21,13 @@
     transform-origin: center center;
     background: radial-gradient(120% 90% at 50% 0%, #2a2143 0%, #1a1220 55%, #0b0810 100%);
     box-shadow: 0 0 80px rgba(0, 0, 0, 0.85);
+    touch-action: none;
+  }
+  #app::before {
+    content: ""; position: absolute; inset: 0; z-index: 0; pointer-events: none;
+    background: url("assets/scenes/trial.webp") center/cover no-repeat;
+    opacity: 0.16;
+    filter: blur(7px) saturate(0.9);
   }
   .glow {
     position: absolute; left: 50%; top: -200px; width: 900px; height: 520px;
@@ -104,16 +113,88 @@
   .card.locked .lock small { font-size: 10px; color: #a2907a; letter-spacing: 0.02em; }
   .card.locked .foot { z-index: 4; }
   .card.locked:hover { transform: none; }
+  .card.enter { opacity: 1; animation: cardIn 0.38s ease backwards; }
+  @keyframes cardIn {
+    from { opacity: 0; transform: translateY(8px); }
+    to { opacity: 1; transform: none; }
+  }
+  .card:focus-visible { outline: 2px solid #ffd166; outline-offset: 2px; }
+  .lock-toast {
+    position: fixed; left: 50%; bottom: 18%;
+    transform: translateX(-50%);
+    padding: 8px 16px; border-radius: 999px;
+    background: rgba(14, 10, 16, 0.92);
+    border: 1px solid rgba(255, 209, 102, 0.4);
+    color: #ffe0a3; font-size: 12px; z-index: 30;
+    pointer-events: none; opacity: 0; transition: opacity 0.15s;
+  }
+  .lock-toast.show { opacity: 1; }
 
   .legend {
     position: absolute; left: 34px; bottom: 8px; z-index: 2;
     display: flex; gap: 16px; font-size: 10px; color: var(--dim); letter-spacing: 0.08em;
   }
   .legend span { display: inline-flex; align-items: center; gap: 6px; }
+
+  .dust-layer {
+    position: absolute; inset: 0; z-index: 1; pointer-events: none; overflow: hidden;
+  }
+  .dust-mote {
+    position: absolute; left: var(--x); top: var(--y);
+    width: var(--sz, 5px); height: var(--sz, 5px);
+    border-radius: 50%;
+    background: rgba(255, 218, 150, 0.4);
+    box-shadow: 0 0 10px rgba(255, 200, 120, 0.3);
+    animation: dustDrift var(--dur, 14s) ease-in-out infinite;
+    animation-delay: var(--delay, 0s);
+  }
+  @keyframes dustDrift {
+    0%, 100% { transform: translate(0, 0); opacity: 0.15; }
+    50% { transform: translate(16px, -28px); opacity: 0.7; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .dust-mote { animation: none; opacity: 0.22; }
+  }
+
+  .card::after {
+    content: ""; position: absolute; inset: 0; z-index: 6; pointer-events: none;
+    background: linear-gradient(115deg, transparent 38%, rgba(255, 255, 255, 0.2) 50%, transparent 62%);
+    transform: translateX(-130%);
+  }
+  .card:not(.locked):hover::after { animation: cardShine 0.6s ease; }
+  @keyframes cardShine {
+    to { transform: translateX(130%); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .card::after { display: none; }
+  }
+
+  .mute-btn {
+    width: 44px; height: 44px; flex: 0 0 44px;
+    border-radius: 50%; cursor: pointer; padding: 0;
+    border: 1px solid rgba(207, 169, 111, 0.45);
+    background: rgba(14, 10, 16, 0.78);
+    color: #f2ddb8; font-size: 18px; line-height: 1;
+    display: grid; place-items: center; font-family: inherit;
+  }
+  .mute-btn:hover { border-color: rgba(255, 209, 102, 0.65); color: #ffd166; }
+  .mute-btn[hidden] { display: none !important; }
 </style>
 </head>
 <body>
 <div id="app">
+  <div class="dust-layer" aria-hidden="true" id="dustLayer">
+    <i class="dust-mote" style="--x:8%;--y:18%;--sz:4px;--dur:13s;--delay:0s"></i>
+    <i class="dust-mote" style="--x:22%;--y:62%;--sz:6px;--dur:16s;--delay:1.2s"></i>
+    <i class="dust-mote" style="--x:38%;--y:28%;--sz:5px;--dur:12s;--delay:0.4s"></i>
+    <i class="dust-mote" style="--x:52%;--y:72%;--sz:4px;--dur:15s;--delay:2s"></i>
+    <i class="dust-mote" style="--x:66%;--y:14%;--sz:7px;--dur:18s;--delay:0.8s"></i>
+    <i class="dust-mote" style="--x:78%;--y:48%;--sz:5px;--dur:14s;--delay:1.6s"></i>
+    <i class="dust-mote" style="--x:14%;--y:82%;--sz:4px;--dur:17s;--delay:2.4s"></i>
+    <i class="dust-mote" style="--x:88%;--y:26%;--sz:6px;--dur:13s;--delay:0.2s"></i>
+    <i class="dust-mote" style="--x:44%;--y:54%;--sz:5px;--dur:19s;--delay:3s"></i>
+    <i class="dust-mote" style="--x:58%;--y:36%;--sz:4px;--dur:11s;--delay:1s"></i>
+  </div>
   <div class="glow"></div>
   <header>
     <div class="left">
@@ -124,12 +205,14 @@
     <div class="right">
       <span>已解锁 <b id="unlockCount">0 / 12</b></span>
       <span>关卡进度 <b id="progText">0 / 20</b></span>
+      <button id="btnMute" class="mute-btn" type="button" title="音效">🔊</button>
     </div>
   </header>
 
   <div class="grid-wrap">
     <div class="pool" id="pool"></div>
   </div>
+  <div class="lock-toast" id="lockToast" aria-live="polite"></div>
   <div class="legend">
     <span><i class="q-dot" style="--qc:#b07cff;--qglow:rgba(176,124,255,.22)"></i>A 紫</span>
     <span><i class="q-dot" style="--qc:#ffc451;--qglow:rgba(255,196,81,.22)"></i>S 橙黄</span>
@@ -137,9 +220,16 @@
   </div>
 </div>
 
+<div id="landscapeTip" hidden>
+  <p>请把手机横过来</p>
+  <button type="button" class="landscape-btn" id="landscapeDismiss">继续竖屏</button>
+</div>
+<script src="ui-qol.js"></script>
 <script src="formation.js"></script>
 <script src="heroes.js"></script>
 <script src="economy.js"></script>
+<script src="levels.js"></script>
+<script src="sfx.js"></script>
 <script>
 (function () {
   var app = document.getElementById('app');
@@ -155,28 +245,70 @@
     var ua = HeroPool.isUnlocked(a) ? 0 : 1;
     var ub = HeroPool.isUnlocked(b) ? 0 : 1;
     if (ua !== ub) return ua - ub;              // 已解锁排前面
-    return HERO_DB[b].lv - HERO_DB[a].lv;       // 再按等级从高到低
+    var lva = window.ECO ? ECO.levelOf(a) : HERO_DB[a].lv;
+    var lvb = window.ECO ? ECO.levelOf(b) : HERO_DB[b].lv;
+    return lvb - lva;                            // 再按等级从高到低
   });
-  ordered.forEach(function (id) {
+  var reduced = window.CF_UI && CF_UI.reducedMotion();
+  var lockToast = document.getElementById('lockToast');
+  var lockTimer = 0;
+  function showLockMsg(msg) {
+    if (!lockToast) return;
+    lockToast.textContent = msg;
+    lockToast.classList.add('show');
+    clearTimeout(lockTimer);
+    lockTimer = setTimeout(function () { lockToast.classList.remove('show'); }, 1600);
+  }
+
+  ordered.forEach(function (id, idx) {
     var h = HERO_DB[id];
     var unlocked = HeroPool.isUnlocked(id);
     var el = document.createElement(unlocked ? 'a' : 'div');
-    el.className = 'card q-edge q-' + h.q + (unlocked ? '' : ' locked');
-    if (unlocked) el.href = 'hero.html?id=' + id;
+    el.className = 'card q-edge q-' + h.q + (unlocked ? '' : ' locked') + (reduced ? '' : ' enter');
+    if (!reduced && idx < 12) el.style.animationDelay = (idx * 40) + 'ms';
+    el.setAttribute('tabindex', '0');
+    if (unlocked) {
+      el.href = 'hero.html?id=' + id;
+    } else {
+      el.setAttribute('role', 'button');
+      el.setAttribute('aria-disabled', 'true');
+    }
     el.innerHTML =
-      '<div class="portrait"><img src="' + h.face + '" alt=""></div>' +
+      '<div class="portrait"><img src="' + h.face + '" alt="" loading="lazy" decoding="async" draggable="false"></div>' +
       '<div class="lv">Lv.' + (window.ECO ? ECO.levelOf(id) : h.lv) + '</div>' +
       '<div class="foot"><span class="nm q-name">' + h.name + '</span>' +
       '<span class="role">' + h.role + '</span></div>' +
       (unlocked ? '' :
         '<div class="lock"><div class="ic">🔒</div><div>未解锁</div>' +
         '<small>' + HeroPool.lockText(id) + '</small></div>');
+    el.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') {
+        if (window.CF_SFX) CF_SFX.play('ui');
+        if (unlocked) location.href = 'hero.html?id=' + id;
+        else {
+          e.preventDefault();
+          showLockMsg(HeroPool.lockText(id));
+        }
+      }
+    });
+    if (!unlocked) {
+      el.addEventListener('click', function (e) {
+        e.preventDefault();
+        if (window.CF_SFX) CF_SFX.play('ui');
+        showLockMsg(HeroPool.lockText(id));
+      });
+    }
     pool.appendChild(el);
   });
 
   document.getElementById('unlockCount').textContent = HeroPool.unlockedCount() + ' / ' + HERO_LIST.length;
   var prog = CF.loadProgress();
-  document.getElementById('progText').textContent = prog.cleared.length + ' / ' + CF.LEVELS.length;
+  var levelCount = (typeof CF !== 'undefined' && CF.LEVELS) ? CF.LEVELS.length : 20;
+  document.getElementById('progText').textContent = prog.cleared.length + ' / ' + levelCount;
+  setTimeout(function () {
+    var btn = document.getElementById('btnMute');
+    if (btn && !window.CF_SFX) btn.hidden = true;
+  }, 200);
 })();
 </script>
 </body>

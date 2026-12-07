@@ -1,39 +1,36 @@
-# DDGame
+# DDGame · 豆豆游戏合集
 
-#### 介绍
-{**以下是 Gitee 平台说明，您可以替换此简介**
-Gitee 是 OSCHINA 推出的基于 Git 的代码托管平台（同时支持 SVN）。专为开发者提供稳定、高效、安全的云端软件开发协作平台
-无论是个人、团队、或是企业，都能够用 Gitee 实现代码托管、项目管理、协作开发。企业项目请看 [https://gitee.com/enterprises](https://gitee.com/enterprises)}
+在线玩：<https://jlanglang.github.io/DDGame/>
 
-#### 软件架构
-软件架构说明
+一个纯前端的游戏合集：每个游戏一个独立目录，互相不 import，零构建（`darklegend` 除外），双击 `index.html` 就能玩。
 
+## 游戏
 
-#### 安装教程
+| 目录 | 游戏 | 类型 |
+|---|---|---|
+| `games/doudou` | 守护豆豆 | 塔防 / 射击 |
+| `games/wordtower` | 豆豆单词塔 | 塔防 / 单词 |
+| `games/hero` | 豆豆勇者 | 横版动作 |
+| `games/cube` | 豆豆魔方 | 益智 / 3D |
+| `games/rhythm` | 节奏豆豆 | 节奏 / 音乐 |
+| `games/cardfight` | 卡牌战斗 | 养成 / 策略 |
+| `games/darklegend` | 豆豆海岛幻想 | 刷装 / 传奇 |
+| `games/catchalien` | 豆豆捉外星人 | 推理 |
+| `games/zombie` | 豆豆大战僵尸 | 放置 / 策略 |
 
-1.  xxxx
-2.  xxxx
-3.  xxxx
+## 本地运行
 
-#### 使用说明
+- 大部分游戏：直接双击对应目录的 `index.html`。
+- 也可以在仓库根起个静态服务：`python -m http.server 8183`，访问 <http://localhost:8183/>。
+- `games/darklegend` 是 Vite 工程：开发用 `npm run dev`，单文件版是 `dist/index.html`。
 
-1.  xxxx
-2.  xxxx
-3.  xxxx
+## 目录与开发约定
 
-#### 参与贡献
+- 改哪个游戏先读 `games/<id>/ANCHOR.md`（文件职责、状态机、数值在哪、雷区）。
+- 通用规则、游戏索引、文档地图见 [`AGENTS.md`](AGENTS.md)。
 
-1.  Fork 本仓库
-2.  新建 Feat_xxx 分支
-3.  提交代码
-4.  新建 Pull Request
+## 许可
 
-
-#### 特技
-
-1.  使用 Readme\_XXX.md 来支持不同的语言，例如 Readme\_en.md, Readme\_zh.md
-2.  Gitee 官方博客 [blog.gitee.com](https://blog.gitee.com)
-3.  你可以 [https://gitee.com/explore](https://gitee.com/explore) 这个地址来了解 Gitee 上的优秀开源项目
-4.  [GVP](https://gitee.com/gvp) 全称是 Gitee 最有价值开源项目，是综合评定出的优秀开源项目
-5.  Gitee 官方提供的使用手册 [https://gitee.com/help](https://gitee.com/help)
-6.  Gitee 封面人物是一档用来展示 Gitee 会员风采的栏目 [https://gitee.com/gitee-stars/](https://gitee.com/gitee-stars/)
+- **代码**：MIT，见 [`LICENSE`](LICENSE)。
+- **美术 / 音频素材**：保留所有权利，禁止商用、再分发、换皮和用于 AI 训练，见 [`LICENSE-ASSETS.md`](LICENSE-ASSETS.md)。
+- **第三方库**：`games/stickyfeet/vendor/three.min.js`（three.js，MIT）等，各自按原许可。

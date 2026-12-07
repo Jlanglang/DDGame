@@ -21,7 +21,7 @@
     h: 150,          // 画布上的立牌高度（2026-12-07 由 150 放大，角色更有存在感）
     ratio: 0.75,     // 图宽/高（576×768）
     footRel: 0.877,  // 脚底在图高里的比例
-    muzzleRel: { x: 0.88, y: 0.174 }, // 枪口在图宽/图高里的比例
+    muzzleRel: { x: 0.88, y: 0.174 }, // 枪口在图宽/图高里的比例（x 只作记录：子弹走角色中线，见 playerAimX）
     footY: 52,       // 脚底相对 p.y 的偏移
   };
 
@@ -587,15 +587,15 @@
       + PLAYER_ART.muzzleRel.y * PLAYER_ART.h;
   }
 
-  function playerMuzzleX() {
-    const w = PLAYER_ART.h * PLAYER_ART.ratio;
-    return G.player.x + (PLAYER_ART.muzzleRel.x - 0.5) * w;
+  // 横向出生点 = 角色中线，不是枪口：枪口偏右 43px > 命中半径 e.r+10=32，会打不到正下方的怪、也够不到最左一列
+  function playerAimX() {
+    return G.player.x;
   }
 
   function shoot(dmg, originX, originY) {
     const p = G.player;
-    const x0 = originX === undefined ? playerMuzzleX() : originX;
-    // 与立牌枪口对齐；显式传 originY 时保留旧偏移
+    const x0 = originX === undefined ? playerAimX() : originX;
+    // 竖向与立牌枪口对齐；显式传 originY 时保留旧偏移
     const muzzleY = originY === undefined ? playerMuzzleY() : originY - 142;
 
     const n = p.shots;
@@ -1555,10 +1555,10 @@
       stick(p.x, p.y, 1.45, '#ff9ec4');
     }
 
-    // 枪口火花：位置读立牌枪口比例，跟呼吸/后坐一起动
+    // 开火火花画在弹道出生点（角色中线），和子弹列同一条线；画到右肩枪口会差 43px
     if (kick > 0.35) {
       ctx.beginPath();
-      ctx.arc(playerMuzzleX(), playerMuzzleY() + press + bob, 6 + 4 * kick, 0, Math.PI * 2);
+      ctx.arc(playerAimX(), playerMuzzleY() + press + bob, 6 + 4 * kick, 0, Math.PI * 2);
       ctx.fillStyle = 'rgba(255, 214, 120, 0.85)';
       ctx.fill();
     }

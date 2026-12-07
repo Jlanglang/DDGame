@@ -34,7 +34,8 @@
 | 输入（触摸 / 鼠标 / 键盘） | `startDrag` `game.js:1822`、`moveDrag` `game.js:1838`、`endDrag` `game.js:1844`、`moveToClientX` `game.js:1813`；键盘 `game.js:1791` |
 | HUD / 结算 / 存档 / 音效 | `syncHud`（`game.js:308`）、`syncBuffs`（`game.js:1711`）、`win` `game.js:988` / `lose` `game.js:1002`、暂停 `game.js:206`；**存档和音效都没有**（无 localStorage、无 WebAudio） |
 
-- 守桥玩家立牌 `PLAYER_ART`（`game.js:19`）：`h` **固定 150**；`muzzleRel` 直接决定子弹出生点，改 `h` 会把枪口整体抬高/降低——实测 `h=190` 时子弹越过下方卡牌，4 局平均伤害只剩 220（`h=150` 是 1680），别为了画面乱调高度。
+- 守桥玩家立牌 `PLAYER_ART`（`game.js:19`）：`h` **固定 150**；`muzzleRel.y` 直接决定子弹出生高度，改 `h` 会把枪口整体抬高/降低——实测 `h=190` 时子弹越过下方卡牌，4 局平均伤害只剩 220（`h=150` 是 1680），别为了画面乱调高度。
+  **横向不走枪口**：子弹 x = 角色中线（`playerAimX`，`game.js:591`），`muzzleRel.x` 只作记录。枪举在右肩外，横向偏 43px，而命中判定半径只有 `e.r+10=32`，按枪口出弹会「站在怪正下方打空」，且最左一列（`clampX` 下限 138 = 最左一列）永远够不到——2026-12-07「打不到左边的怪」就是它。开火火花同一条线。
 
 ## 数值都在哪（BAL，`game.js:37`）
 | 字段 | 值 | 字段 | 值 |
@@ -48,7 +49,7 @@
 
 ## 测试
 - `node games/doudou/test-input.js` → 期望 `RESULT pass=4 fail=0`（触摸 192 / 鼠标 240 逻辑 px）。
-- `node games/doudou/headless.js --runs 40 --policy feed` → 实测 wins 26/40、avgT 100.08s、avgWave 8.63（顿帧会让模拟计时略长；仍落在基线约 100s / 60~70% 内）。
+- `node games/doudou/headless.js --runs 40 --policy feed` → 2026-12-07 实测 wins 27/40、avgT 93.31s、avgWave 8.6（原基线 26/40、约 100s；改弹道出生点后持平、仍落在 60~70% 内，顿帧会让模拟计时略长）。
 - `node games/doudou/wave-time.js 16 feed`、`node games/doudou/win-time.js 40 feed`、`node games/doudou/test-squad.js`；调参先用 `--bal "{\"hpGrowth\":2.2}"` 覆盖，别改文件。
 
 ## 雷区
@@ -196,4 +197,10 @@ v3（等级点）/ v2 / v1 和旧 key `doudou.squad.lv` / `doudou.squad.stage` �
   - `fire()` 的枪口按 `unitArt(k.id, u.star)` 的实际图宽算，换图后子弹仍从枪口出。
   - 图集/对比图临时产物在 `tmp/art/stars/`（不提交）；最终只用 `assets/units/` 下 20 张。
   - 顺手修：5 关全通后 `clearedCountOf=5` 会越界取 `ATTR_CAP_TABLE[5]`，养成面板显示「上限 undefined」；`attrCap()` 改为封顶取最后一项（20）。
+- **桌面战斗镜头（2026-12-07 第六轮，B 版）**：
+  - 原因：电脑上整块 720×1440 被 `#stage` 压成 540×1080，立绘只剩 ~67 CSS px，细节看不清。
+  - `layoutStage()`：桌面（`pointer: fine` 且宽 ≥768）且 `G.phase === 'battle'` 时，按**原生 720 宽**显示（最多 1:1，不横向拉伸），舞台高度只留 **960**（HUD 0..100 + 棋盘 284..676 + 街面到 960），下方准备区裁掉；立绘约 90 CSS px。宽度 540→720，但世界比例不变。
+  - 过渡：0.34s JS `requestAnimationFrame` 缓出；同时插值 **stage 宽高/位置** 和 **canvas CSS 宽高**（canvas 始终 720×1440，战斗时下半截被 `overflow:hidden` 裁掉）；画布 backing 按较大一侧画好，过渡中只是 CSS 缩放，不糊；`prefers-reduced-motion` 时直接切。
+  - 准备 / 三选一 / 结算 / 手机仍整屏 fit；`startBattle`、`settleWave` 走动画，`startChoice`、`win/lose/restart` 即时；`window.resize` 即时重算。
+  - `resize()` 的 dpr 封顶 600 万像素（原生 720×1440 在 dpr2 约 415 万，不触顶），保帧率；输入仍用 `getBoundingClientRect`，过渡中 `rect=null` 用实时 rect，缩放后坐标自动对。
 - 改图只换 `assets/` 下的文件，代码不用动；换图后刷新 `squad.html` 即生效。

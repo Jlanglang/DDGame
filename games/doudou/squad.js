@@ -379,6 +379,7 @@
     G.pick = null;
     G.drag = null;
     SFX.battle();
+    layoutStage(false);
   }
 
   function gainXP(n) {
@@ -400,6 +401,7 @@
     G.pendingLevels = Math.max(0, G.pendingLevels - 1);
     if (G.pendingLevels > 0) G.choices = rollUpgrades();
     else G.phase = G.levelFrom || 'prep';
+    layoutStage(G.phase === 'battle');
     return true;
   }
 
@@ -924,6 +926,7 @@
     for (const u of G.slots) if (u) u.cd = 0;
     SFX.battle();
     toast(G.bossKind ? `第 ${G.wave} 波 · BOSS 来了` : `第 ${G.wave} 波`);
+    layoutStage(true);
   }
 
   // bossKind：不传 = 普通小兵；'minor' / 'major' = BOSS
@@ -1041,6 +1044,7 @@
         saveStage();
       }
       finishRun(true);
+      layoutStage(false);
       return;
     }
     G.wave++;
@@ -1049,12 +1053,14 @@
     SFX.clear();
     G.phase = 'prep';                   // 三选一只在升级时弹，清波直接回准备
     toast(`第 ${G.wave - 1} 波清除  +${gain} 金币`);
+    layoutStage(true);
   }
 
   function lose() {
     G.phase = 'over';
     G.baseHit = 0.6;
     finishRun(false);
+    layoutStage(false);
     SFX.lose();
   }
 
@@ -1113,6 +1119,7 @@
     G.flash = 0;
     seedBench();
     toast('点一下选中，点另一个同款合成');
+    layoutStage(false);
   }
 
   // 通一关 → 下一关（重置局内，保留跨局等级和关卡进度）
@@ -3378,17 +3385,18 @@
       c.setLineDash([]);
     }
 
-    // 提示条
+    // 提示条：桌面战斗镜头只显示到 720，SPLIT_Y-56 会被裁掉
     if (G.toastT > 0 && G.toast) {
+      const toastY = camBattle ? 660 : SPLIT_Y - 56;
       const a = Math.min(1, G.toastT / 0.4);
       c.globalAlpha = a;
       c.textAlign = 'center';
       c.font = '800 24px "PingFang SC",system-ui,sans-serif';
       c.lineWidth = 5;
       c.strokeStyle = 'rgba(6,10,18,0.85)';
-      c.strokeText(G.toast, W / 2, SPLIT_Y - 56);
+      c.strokeText(G.toast, W / 2, toastY);
       c.fillStyle = '#dbe8ff';
-      c.fillText(G.toast, W / 2, SPLIT_Y - 56);
+      c.fillText(G.toast, W / 2, toastY);
       c.globalAlpha = 1;
     }
   }
@@ -4023,12 +4031,97 @@
     requestAnimationFrame(frame);
   }
 
+  function setCanvasBacking(cssW, cssH) {
+    let dpr = Math.min(window.devicePixelRatio || 1, 2);
+    // 战斗镜头推到 1080×2160 CSS 时，dpr=2 会到 930 万像素；封顶 600 万，保 60fps，画质仍够
+    const cssPx = Math.max(1, cssW * cssH);
+    if (cssPx * dpr * dpr > 6000000) dpr = Math.sqrt(6000000 / cssPx);
+    canvas.width = Math.max(1, Math.round(cssW * dpr));
+    canvas.height = Math.max(1, Math.round(cssH * dpr));
+  }
+
   function resize() {
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const r = canvas.getBoundingClientRect();
-    canvas.width = Math.max(1, Math.round(r.width * dpr));
-    canvas.height = Math.max(1, Math.round(r.height * dpr));
+    setCanvasBacking(r.width, r.height);
     measure();
+  }
+
+  /* 桌面战斗镜头：整屏 fit 时 720×1440 被压到 540×1080，立绘只剩 ~67px。
+     战斗阶段（电脑/精确指针）把可见逻辑高度收到 720（HUD + 棋盘 + 街面），
+     镜头推近到最多 1.5×；准备/三选一/结算/手机仍整屏，避免裁掉按钮和选择卡。
+     推拉用 0.34s 的 CSS 过渡：画布 backing 先按较大一侧画好，过渡中只是被浏览器缩放，不会糊。 */
+  const DESKTOP_CAM = () => {
+    try {
+      return window.matchMedia('(pointer: fine)').matches && window.innerWidth >= 768;
+    } catch (_) {
+      return false;
+    }
+  };
+  let camBattle = false;   // 当前是否处于桌面战斗镜头（提示条要挪到可见区）
+  let camRaf = 0;
+  const CAM_MS = 340;
+  const REDUCE_MOTION = (() => {
+    try { return window.matchMedia('(prefers-reduced-motion: reduce)').matches; }
+    catch (_) { return false; }
+  })();
+
+  function layoutStage(animate) {
+    const stage = document.getElementById('stage');
+    if (!stage || !stage.style) return;   // headless 假 DOM 没有 style，直接跳过
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const fit = Math.min(vw / W, vh / H);
+    camBattle = DESKTOP_CAM() && G.phase === 'battle';
+    // 战斗镜头：按原生 720 宽显示（最多 1:1），只保留上 960（战场），
+    // 纵向裁掉下方准备区；手机/窄窗仍整屏 fit。
+    const z = camBattle ? Math.min(1, vw / W, vh / 960) : fit;
+    const stageW = W * z;
+    const stageH = (camBattle ? 960 : H) * z;
+    const canvasW = W * z;
+    const canvasH = H * z;
+    const toLeft = (vw - stageW) / 2;
+    const toTop = (vh - stageH) / 2;
+    const curStage = stage.getBoundingClientRect();
+    const curCanvas = canvas.getBoundingClientRect();
+    const curZ = Math.max(0.01, Math.min(curCanvas.width / W, curCanvas.height / H));
+    const tween = !!animate && !REDUCE_MOTION;
+    // 过渡中画布按较大分辨率画，CSS 缩放不糊；结束停在原生 1:1
+    setCanvasBacking(W * Math.max(z, curZ), H * Math.max(z, curZ));
+    stage.style.transition = 'none';
+    if (camRaf) { cancelAnimationFrame(camRaf); camRaf = 0; }
+    stage.style.right = 'auto';
+    stage.style.bottom = 'auto';
+    stage.style.margin = '0';
+    stage.style.overflow = 'hidden';
+    const apply = (sw, sh, l, t, cw, ch) => {
+      stage.style.width = sw + 'px';
+      stage.style.height = sh + 'px';
+      stage.style.left = l + 'px';
+      stage.style.top = t + 'px';
+      // 画布始终是完整 720×1440（战斗时下半截被 stage 的 overflow 裁掉）
+      canvas.style.width = cw + 'px';
+      canvas.style.height = ch + 'px';
+    };
+    if (!tween || (Math.abs(curStage.width - stageW) < 1 && Math.abs(curStage.height - stageH) < 1)) {
+      apply(stageW, stageH, toLeft, toTop, canvasW, canvasH);
+      measure();
+      return;
+    }
+    rect = null;                            // 过渡中输入坐标改用实时 rect
+    const s0 = curStage.width, s1 = curStage.height;
+    const c0 = curCanvas.width, c1 = curCanvas.height;
+    const l0 = curStage.left, t0 = curStage.top;
+    const start = performance.now();
+    const step = (now) => {
+      const p = Math.max(0, Math.min(1, (now - start) / CAM_MS));
+      const e = 1 - Math.pow(1 - p, 3);     // ease-out
+      apply(s0 + (stageW - s0) * e, s1 + (stageH - s1) * e,
+            l0 + (toLeft - l0) * e, t0 + (toTop - t0) * e,
+            c0 + (canvasW - c0) * e, c1 + (canvasH - c1) * e);
+      if (p < 1) camRaf = requestAnimationFrame(step);
+      else { camRaf = 0; measure(); }
+    };
+    camRaf = requestAnimationFrame(step);
   }
 
   /* ----------------------------------------------------------
@@ -4066,13 +4159,13 @@
     canvas.addEventListener('touchcancel', () => { G.drag = null; dragId = null; });
   }
 
-  window.addEventListener('resize', resize);
+  window.addEventListener('resize', () => layoutStage(false));
 
   /* ----------------------------------------------------------
      启动
      ---------------------------------------------------------- */
 
-  resize();
+  layoutStage(false);
   resetOpen();
   seedBench();
   // 调试/截图入口：?panel=1 直接开养成列表，?panel=1&detail=0 开详情
@@ -4107,6 +4200,7 @@
       }
     }
   }
+  layoutStage(false);
   toast('把队员拖进格子，两个一样的合成');
   requestAnimationFrame(frame);
 
@@ -4124,7 +4218,7 @@
     CELL_SHAPES, makeCellCard, makeBenchItem, isCellCard, canPlaceCell: cellAnchorOk, placeCell, resetOpen,
     unitDmg, unitRate, unitRange,
     masteryOf, MASTERY, AFFIX, panelRows, attrBtnRects, detailRects,
-    HIGHEST, saveStage,
+    HIGHEST, saveStage, layoutStage,
     GRID, BENCH, BTN, SPEED_BTN, PANEL_BTN, MUTE_BTN, COIN, CELL, KINDS, TUNE, MAX_STAR, STAR: MAX_STAR,
     STAGE: { W, H }, SPAWN_X, BASE_X,
     step: (dt) => update(Math.min(dt, 0.05)),

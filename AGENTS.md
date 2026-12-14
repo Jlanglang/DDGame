@@ -45,7 +45,7 @@
 | `catchalien` | 豆豆捉外星人 | 推理 | 720×1600 | [ANCHOR](games/catchalien/ANCHOR.md) | `test-logic.mjs` |
 | `zombie` | 豆豆大战僵尸 | 放置 / 策略 | **1280×720** | [ANCHOR](games/zombie/ANCHOR.md) | `test-sim.js` |
 | `cardfight` | 卡牌战斗 | 养成 / 策略 | 多页自适应 | [ANCHOR](games/cardfight/ANCHOR.md) | `test-combat.js` |
-| `stickyfeet` | （three.js 实验，首页未挂） | — | — | [ANCHOR](games/stickyfeet/ANCHOR.md) | 无自动测试 |
+| `stickyfeet` | 黏脚小岛 | 3D / 闯关 | 自适应（手机竖屏 390×844 起） | [ANCHOR](games/stickyfeet/ANCHOR.md) | `test-logic.mjs`、`test-browser.mjs`（需 playwright-core） |
 | `roadtest` | 路网原型（首页未挂） | 实验 | 720×1280 | [ANCHOR](games/roadtest/ANCHOR.md) | `test-logic.mjs` |
 | `whale-vs-claude` | 鲸鱼娘大战 Claude | 射击 / 塔防 | 800×600（横屏） | [ANCHOR](games/whale-vs-claude/ANCHOR.md) | `test-auto.mjs` |
 

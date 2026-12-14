@@ -2,104 +2,206 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-  <title>黏脚走路原型</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <title>黏脚小岛 · Sticky Feet Island</title>
   <style>
+    :root {
+      --ink: #3b2f28;
+      --ink-soft: #6f5d4f;
+      --cream: #fffaf0;
+      --card: rgba(255, 250, 240, 0.92);
+      --coral: #e8654a;
+      --coral-dark: #c74c33;
+      --amber: #f2a63b;
+      --teal: #3f9a9e;
+      --shadow: 0 10px 26px rgba(70, 46, 28, 0.2);
+      --font: "PingFang SC", "Microsoft YaHei", "Hiragino Sans GB", system-ui, sans-serif;
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
     html, body {
       margin: 0;
       height: 100%;
-      background: #c6ecff;
       overflow: hidden;
       overscroll-behavior: none;
-      touch-action: none;
+      background: #bfe7f7;
+      font-family: var(--font);
+      color: var(--ink);
+      -webkit-user-select: none;
+      user-select: none;
     }
-    canvas {
-      display: block;
+    #game-canvas {
+      position: fixed;
+      inset: 0;
       width: 100%;
       height: 100%;
+      display: block;
       touch-action: none;
+      outline: none;
+      z-index: 0;
     }
-    #hud {
-      position: fixed;
-      left: 12px;
-      right: 120px;
-      bottom: 12px;
+    .hidden { display: none !important; }
+    button { font-family: var(--font); cursor: pointer; }
+    button:disabled { cursor: default; }
+
+    /* ---------- HUD ---------- */
+    #hud { position: fixed; inset: 0; z-index: 5; pointer-events: none; }
+    #questCard {
+      position: absolute;
+      top: max(12px, env(safe-area-inset-top));
+      left: max(12px, env(safe-area-inset-left));
+      width: 272px;
+      padding: 12px 14px 12px;
+      border-radius: 20px;
+      background: var(--card);
+      box-shadow: var(--shadow);
+      pointer-events: auto;
+      backdrop-filter: blur(6px);
+    }
+    .q-head { display: flex; align-items: baseline; gap: 8px; }
+    #questLevel { font-size: 11px; font-weight: 800; letter-spacing: .1em; color: var(--coral); }
+    #questName { font-size: 17px; font-weight: 900; }
+    #questStep { margin: 5px 0 8px; font-size: 13px; line-height: 1.35; color: var(--ink-soft); min-height: 18px; }
+    .wood-row { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 800; }
+    .wood-ico { width: 18px; height: 10px; border-radius: 5px; background: #b07a46; box-shadow: inset 0 0 0 2px #93633a; flex: none; }
+    #woodBar { margin-top: 6px; height: 7px; border-radius: 99px; background: rgba(120, 90, 60, 0.16); overflow: hidden; }
+    #woodFill { height: 100%; width: 0; border-radius: 99px; background: linear-gradient(90deg, #f2a63b, #e8654a); transition: width .25s ease; }
+    #buildBtn {
+      width: 100%;
+      min-height: 42px;
+      margin-top: 10px;
+      border: 0;
+      border-radius: 14px;
+      background: var(--coral);
+      color: #fff;
+      font-size: 15px;
+      font-weight: 800;
+      box-shadow: 0 4px 0 var(--coral-dark);
+      transition: transform .1s, opacity .2s;
+    }
+    #buildBtn:active:not(:disabled) { transform: translateY(2px); box-shadow: 0 2px 0 var(--coral-dark); }
+    #buildBtn:disabled { opacity: 0.38; box-shadow: none; }
+
+    #topRight {
+      position: absolute;
+      top: max(12px, env(safe-area-inset-top));
+      right: max(12px, env(safe-area-inset-right));
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .pill {
+      height: 42px;
+      padding: 0 13px;
+      display: flex;
+      align-items: center;
+      border-radius: 999px;
+      background: var(--card);
+      box-shadow: var(--shadow);
+      font-weight: 800;
+      font-size: 15px;
+      font-variant-numeric: tabular-nums;
+      pointer-events: auto;
+      white-space: nowrap;
+    }
+    #starCount { color: #c98a00; }
+    .round {
+      width: 44px;
+      height: 44px;
+      border: 0;
+      border-radius: 50%;
+      background: var(--card);
+      box-shadow: var(--shadow);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--ink);
+      pointer-events: auto;
+      flex: none;
+    }
+    .round svg { width: 22px; height: 22px; }
+    #muteBtn .slash { display: none; }
+    #muteBtn.muted .slash { display: block; }
+    #muteBtn.muted .wave { display: none; }
+
+    #hintBar {
+      position: absolute;
+      top: max(18px, env(safe-area-inset-top));
+      left: 50%;
+      transform: translateX(-50%);
+      max-width: min(430px, calc(100vw - 640px));
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 9px 16px;
+      border-radius: 999px;
+      background: rgba(255, 250, 240, 0.9);
+      box-shadow: var(--shadow);
+      font-size: 14px;
+      font-weight: 700;
+      line-height: 1.35;
+      text-align: center;
+      pointer-events: none;
+    }
+    #hintBar::before { content: "TIP"; font-size: 10px; letter-spacing: .12em; color: #fff; background: var(--teal); border-radius: 999px; padding: 3px 7px; flex: none; }
+    #hintBar.pop { animation: hintPop .32s cubic-bezier(.2, 1.6, .4, 1); }
+    @keyframes hintPop { 0% { transform: translateX(-50%) scale(0.85); } 100% { transform: translateX(-50%) scale(1); } }
+
+    /* 黏度 */
+    #stickyBar {
+      position: absolute;
+      left: max(14px, env(safe-area-inset-left));
+      bottom: max(16px, env(safe-area-inset-bottom));
+      display: flex;
+      align-items: stretch;
+      gap: 8px;
+      padding: 8px;
+      border-radius: 22px;
+      background: rgba(255, 250, 240, 0.82);
+      box-shadow: var(--shadow);
+      pointer-events: auto;
+      backdrop-filter: blur(6px);
+    }
+    .sticky-cap {
+      display: flex;
+      align-items: center;
+      padding: 0 4px 0 6px;
+      font-size: 11px;
+      font-weight: 800;
+      letter-spacing: .14em;
+      color: var(--ink-soft);
+      writing-mode: vertical-rl;
+    }
+    .preset {
+      min-width: 76px;
+      min-height: 54px;
+      padding: 6px 10px;
+      border: 0;
+      border-radius: 16px;
+      background: rgba(255, 255, 255, 0.75);
+      color: var(--ink);
       display: flex;
       flex-direction: column;
-      align-items: flex-start;
-      gap: 8px;
-      font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
-      color: #4a382c;
-      user-select: none;
-      pointer-events: none;
+      align-items: center;
+      justify-content: center;
+      gap: 1px;
+      transition: transform .12s, background .15s, color .15s;
     }
-    #tip, #stretch {
-      margin: 0;
-      padding: 6px 10px;
-      border-radius: 10px;
-      background: rgba(255, 255, 255, 0.62);
-      font-size: 14px;
-      line-height: 1.4;
-    }
-    #bar {
-      width: 220px;
-      height: 8px;
-      border-radius: 99px;
-      background: rgba(255, 255, 255, 0.55);
-      overflow: hidden;
-    }
-    #barFill {
-      height: 100%;
-      width: 0;
-      border-radius: 99px;
-      background: #e07a4c;
-    }
-    .row {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 8px;
-      pointer-events: auto;
-    }
-    button {
-      min-height: 44px;
-      padding: 0 16px;
-      border: 0;
-      border-radius: 999px;
-      background: rgba(255, 255, 255, 0.78);
-      color: #5a4636;
-      font: 16px/1 "Microsoft YaHei", "PingFang SC", sans-serif;
-      cursor: pointer;
-    }
-    button.on {
-      background: #e07a4c;
-      color: #fff;
-    }
-    #jumpBtn {
-      min-width: 64px;
-      background: #e07a4c;
-      color: #fff;
-    }
-    #quest {
-      position: fixed;
-      top: 12px;
-      left: 12px;
-      max-width: 280px;
-      padding: 10px 12px;
-      border-radius: 14px;
-      background: rgba(255, 255, 255, 0.82);
-      font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
-      color: #4a382c;
-      pointer-events: none;
-    }
-    #quest b, #quest p { margin: 0; }
-    #quest p { margin-top: 4px; font-size: 14px; line-height: 1.4; }
-    #buildBtn { pointer-events: auto; margin-top: 8px; }
-    #buildBtn:disabled { opacity: 0.45; }
+    .preset b { font-size: 15px; font-weight: 900; }
+    .preset small { font-size: 10px; opacity: .72; font-weight: 600; }
+    .preset .lock { display: none; font-size: 10px; font-weight: 800; opacity: .85; white-space: nowrap; }
+    .preset.locked { opacity: 0.42; }
+    .preset.locked small { display: none; }
+    .preset.locked .lock { display: block; }
+    .preset:active { transform: scale(0.95); }
+    #preset0.on { background: #5aa9e6; color: #fff; }
+    #preset1.on { background: #f2a63b; color: #fff; }
+    #preset2.on { background: #e8654a; color: #fff; }
+
+    /* 动作按钮 */
     #actions {
-      position: fixed;
+      position: absolute;
       right: max(14px, env(safe-area-inset-right));
-      bottom: max(14px, env(safe-area-inset-bottom));
-      z-index: 3;
+      bottom: max(16px, env(safe-area-inset-bottom));
       display: flex;
       align-items: flex-end;
       gap: 10px;
@@ -107,88 +209,473 @@
       touch-action: none;
     }
     #actions button {
-      width: 64px;
-      height: 64px;
-      min-height: 64px;
-      padding: 0;
+      border: 0;
       border-radius: 50%;
+      color: #fff;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 6px 16px rgba(70, 46, 28, 0.22);
+      touch-action: none;
+      transition: transform .1s;
+    }
+    #actions button:active { transform: scale(0.94); }
+    #dropBtn {
+      width: 50px;
+      height: 50px;
+      font-size: 14px;
+      font-weight: 800;
+      background: rgba(255, 250, 240, 0.9);
+      color: var(--ink) !important;
+    }
+    #dropBtn:disabled { opacity: 0.35; }
+    #jumpBtn {
+      position: relative;
+      width: 88px;
+      height: 88px;
+      background: var(--amber);
+    }
+    #jumpBtn::before {
+      content: "";
+      position: absolute;
+      inset: -7px;
+      border-radius: 50%;
+      background: conic-gradient(#fff3b0 calc(var(--charge, 0) * 1turn), rgba(255, 255, 255, 0.28) 0);
+      -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 7px), #000 calc(100% - 6px));
+      mask: radial-gradient(farthest-side, transparent calc(100% - 7px), #000 calc(100% - 6px));
+      pointer-events: none;
+    }
+    #jumpBtn.charging { transform: scale(0.94); background: #e8654a; }
+    .jump-label { font-size: 24px; font-weight: 900; line-height: 1; }
+    .jump-hint { font-size: 9px; font-weight: 700; opacity: .9; margin-top: 3px; }
+    #actBtn {
+      width: 94px;
+      height: 94px;
+      background: var(--coral);
+    }
+    #actBtn svg { width: 42px; height: 42px; }
+    #actBtn svg path { fill: currentColor; }
+    #actBtn .take, #actBtn .chop { display: none; }
+    #actBtn.take #iconTake, #actBtn.chop #iconChop { display: block; }
+    #actLabel { font-size: 12px; font-weight: 800; margin-top: 2px; }
+
+    /* 飘字 / toast / 开场 */
+    #floaters { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+    .floater {
+      position: absolute;
+      transform: translate(-50%, -50%);
+      font-size: 18px;
+      font-weight: 900;
+      color: #fff;
+      text-shadow: 0 2px 0 rgba(80, 50, 25, 0.55), 0 0 10px rgba(0, 0, 0, 0.12);
+      white-space: nowrap;
+      animation: floatUp .92s ease-out forwards;
+    }
+    .floater.wood { color: #ffe0a8; }
+    .floater.star { color: #ffe14d; }
+    .floater.pen { color: #ffb4a8; }
+    @keyframes floatUp {
+      0% { opacity: 0; transform: translate(-50%, -40%) scale(0.6); }
+      18% { opacity: 1; transform: translate(-50%, -70%) scale(1.12); }
+      100% { opacity: 0; transform: translate(-50%, -170%) scale(1); }
+    }
+    #toast {
+      position: fixed;
+      left: 50%;
+      bottom: 158px;
+      transform: translate(-50%, 10px);
+      max-width: 84vw;
+      padding: 10px 18px;
+      border-radius: 14px;
+      background: rgba(56, 42, 32, 0.9);
+      color: #fff;
+      font-size: 14px;
+      font-weight: 700;
+      text-align: center;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity .2s ease, transform .2s ease;
+      z-index: 16;
+    }
+    #toast.show { opacity: 1; transform: translate(-50%, 0); }
+    #intro {
+      position: fixed;
+      left: 50%;
+      top: 26%;
+      transform: translate(-50%, -50%);
+      text-align: center;
+      pointer-events: none;
+      opacity: 0;
+      z-index: 6;
+      white-space: nowrap;
+    }
+    #intro.show { animation: introShow 2.4s ease forwards; }
+    #intro b {
+      display: block;
+      font-size: clamp(26px, 4.6vw, 44px);
+      font-weight: 900;
+      color: #fffaf0;
+      text-shadow: 0 3px 0 rgba(201, 86, 56, 0.9), 0 8px 22px rgba(50, 30, 10, 0.35);
+    }
+    #intro span { display: block; margin-top: 6px; font-size: 15px; font-weight: 800; color: #fffaf0; text-shadow: 0 2px 6px rgba(60, 40, 20, 0.55); }
+    @keyframes introShow {
+      0% { opacity: 0; transform: translate(-50%, -40%) scale(0.9); }
+      12% { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+      75% { opacity: 1; }
+      100% { opacity: 0; transform: translate(-50%, -58%) scale(1); }
+    }
+
+    /* ---------- 覆盖层 ---------- */
+    .overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 20;
       display: flex;
       align-items: center;
       justify-content: center;
-      box-shadow: 0 6px 14px rgba(74, 56, 44, 0.16);
-      touch-action: none;
+      padding: 20px;
+      overflow: auto;
     }
-    #actions #dropBtn {
-      font-size: 22px;
-      font-weight: 700;
-    }
-    #actions #dropBtn:disabled { opacity: 0.38; }
-    #actions #actBtn {
-      width: 84px;
-      height: 84px;
-      min-height: 84px;
-      background: #e07a4c;
+    #overlayStart { background: linear-gradient(180deg, rgba(95, 178, 238, 0.28), rgba(255, 231, 196, 0.42)); }
+    .start-card { width: min(780px, 100%); text-align: center; margin: auto; }
+    .kicker {
+      display: inline-block;
+      font-size: 11px;
+      font-weight: 800;
+      letter-spacing: .28em;
       color: #fff;
+      background: rgba(63, 154, 158, 0.92);
+      border-radius: 999px;
+      padding: 6px 14px 6px 18px;
+      box-shadow: 0 6px 14px rgba(40, 80, 90, 0.25);
     }
-    #actions #actBtn.chop { background: #c45a32; }
-    #actions #actBtn svg { display: none; width: 46px; height: 46px; }
-    #actions #actBtn.take #iconTake,
-    #actions #actBtn.chop #iconChop { display: block; }
-    #actions #actBtn:active, #actions #dropBtn:not(:disabled):active { transform: scale(0.94); }
+    .title {
+      margin: 10px 0 4px;
+      font-size: clamp(48px, 8vw, 82px);
+      line-height: 1.02;
+      font-weight: 900;
+      letter-spacing: .04em;
+      color: #fff9ec;
+      text-shadow: 0 5px 0 #e8654a, 0 6px 0 #c74c33, 0 16px 30px rgba(60, 36, 16, 0.32);
+    }
+    .tagline {
+      margin: 12px 0 0;
+      font-size: 16px;
+      font-weight: 800;
+      color: #40332b;
+      text-shadow: 0 1px 0 rgba(255, 255, 255, 0.6);
+    }
+    .level-list {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 14px;
+      margin-top: 24px;
+    }
+    .level-card {
+      text-align: left;
+      background: var(--card);
+      border: 2px solid rgba(255, 255, 255, 0.85);
+      border-radius: 22px;
+      padding: 16px 16px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      color: var(--ink);
+      box-shadow: var(--shadow);
+      transition: transform .16s ease, box-shadow .16s ease;
+      min-height: 196px;
+      backdrop-filter: blur(8px);
+    }
+    .level-card:hover:not(:disabled) { transform: translateY(-5px); box-shadow: 0 16px 34px rgba(70, 46, 28, 0.26); }
+    .level-card:active:not(:disabled) { transform: translateY(-1px) scale(0.99); }
+    .lv-no { font-size: 11px; font-weight: 800; letter-spacing: .12em; color: var(--coral); }
+    .lv-name { font-size: 22px; font-weight: 900; }
+    .lv-sub { font-size: 12.5px; line-height: 1.4; color: var(--ink-soft); flex: 1; }
+    .lv-stars { font-size: 20px; letter-spacing: 2px; line-height: 1; }
+    .star { color: rgba(110, 85, 60, 0.22); }
+    .star.on { color: #f2b01e; }
+    .lv-best { font-size: 12px; color: var(--ink-soft); font-weight: 700; }
+    .lv-go {
+      align-self: flex-start;
+      margin-top: 6px;
+      padding: 8px 15px;
+      border-radius: 999px;
+      background: var(--coral);
+      color: #fff;
+      font-size: 13px;
+      font-weight: 800;
+      box-shadow: 0 3px 0 var(--coral-dark);
+    }
+    .level-card.locked { opacity: 0.66; filter: saturate(0.65); }
+    .level-card.locked .lv-go { background: #b6a99c; box-shadow: 0 3px 0 #998c80; }
+    .help-line {
+      display: inline-block;
+      margin-top: 18px;
+      padding: 9px 16px;
+      border-radius: 999px;
+      background: rgba(255, 250, 240, 0.8);
+      font-size: 13px;
+      font-weight: 700;
+      color: #40332b;
+      box-shadow: 0 6px 14px rgba(70, 46, 28, 0.12);
+    }
+
+    .panel {
+      width: min(420px, 100%);
+      background: var(--card);
+      border-radius: 26px;
+      padding: 24px;
+      box-shadow: 0 18px 44px rgba(50, 32, 16, 0.3);
+      text-align: center;
+      margin: auto;
+      backdrop-filter: blur(8px);
+    }
+    .panel h2 { margin: 0 0 4px; font-size: 28px; font-weight: 900; }
+    .panel .sub { margin: 0 0 14px; font-size: 13px; color: var(--ink-soft); font-weight: 700; }
+    .win-stars { font-size: 34px; letter-spacing: 6px; line-height: 1; margin: 4px 0 14px; }
+    .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 12px; }
+    .stat { background: rgba(255, 255, 255, 0.7); border-radius: 14px; padding: 10px 6px; }
+    .stat b { display: block; font-size: 19px; font-weight: 900; font-variant-numeric: tabular-nums; }
+    .stat span { font-size: 11px; color: var(--ink-soft); font-weight: 700; }
+    .note { margin: 0 0 14px; font-size: 12px; color: var(--ink-soft); font-weight: 700; }
+    .btn {
+      width: 100%;
+      min-height: 48px;
+      border: 0;
+      border-radius: 16px;
+      background: rgba(255, 255, 255, 0.78);
+      color: var(--ink);
+      font-size: 15px;
+      font-weight: 800;
+      margin-top: 9px;
+      box-shadow: 0 3px 0 rgba(120, 90, 60, 0.18);
+      transition: transform .1s;
+    }
+    .btn:active { transform: translateY(2px); box-shadow: none; }
+    .btn.primary { background: var(--coral); color: #fff; box-shadow: 0 3px 0 var(--coral-dark); }
+    .controls-help {
+      text-align: left;
+      margin: 14px 0 2px;
+      padding: 12px 14px;
+      border-radius: 16px;
+      background: rgba(255, 255, 255, 0.62);
+      font-size: 12.5px;
+      line-height: 1.7;
+      color: var(--ink-soft);
+      font-weight: 600;
+    }
+    .controls-help b { color: var(--ink); }
+    #overlayMenu, #overlayWin { background: rgba(40, 56, 70, 0.42); }
+    #overlayWin { justify-content: flex-end; padding-right: max(24px, 7vw); }
+    #overlayWin .panel { margin: 0; }
+
+    /* ---------- 手机 ---------- */
     @media (max-width: 760px) {
-      #hud { right: 12px; }
-      #actions { bottom: 312px; }
+      #questCard { width: 168px; padding: 9px 10px; border-radius: 16px; }
+      #questName { font-size: 14px; }
+      #questStep { font-size: 10.5px; margin: 3px 0 6px; }
+      .wood-row { font-size: 12px; gap: 6px; }
+      #buildBtn { min-height: 44px; font-size: 13px; margin-top: 7px; }
+      #topRight { gap: 4px; }
+      .pill { height: 40px; padding: 0 8px; font-size: 12px; }
+      .round { width: 44px; height: 44px; }
+      #hintBar {
+        top: 192px;
+        left: 10px;
+        right: 10px;
+        transform: none;
+        max-width: none;
+        justify-content: center;
+        font-size: 12.5px;
+        padding: 8px 12px;
+        border-radius: 16px;
+        white-space: normal;
+      }
+      #hintBar.pop { animation: hintPopM .32s cubic-bezier(.2, 1.6, .4, 1); }
+      @keyframes hintPopM { 0% { transform: scale(0.9); } 100% { transform: scale(1); } }
+      #stickyBar {
+        left: 50%;
+        transform: translateX(-50%);
+        width: min(330px, calc(100vw - 24px));
+        bottom: calc(132px + env(safe-area-inset-bottom));
+        max-width: calc(100vw - 20px);
+        gap: 6px;
+        padding: 6px;
+      }
+      .sticky-cap { display: none; }
+      .preset { min-width: 0; flex: 1; min-height: 46px; padding: 4px 8px; }
+      .preset b { font-size: 14px; }
+      .preset small { font-size: 9px; }
+      #actions { right: 12px; bottom: max(14px, env(safe-area-inset-bottom)); gap: 8px; }
+      #dropBtn { width: 46px; height: 46px; }
+      #jumpBtn { width: 80px; height: 80px; }
+      #actBtn { width: 88px; height: 88px; }
+      #toast { bottom: 236px; }
+      #overlayWin { justify-content: center; padding-right: 14px; }
+      .title { font-size: clamp(42px, 13vw, 64px); }
+      .tagline { font-size: 14px; }
+      .level-list { grid-template-columns: 1fr; gap: 10px; margin-top: 16px; }
+      .level-card {
+        min-height: 0;
+        padding: 12px 14px;
+        display: grid;
+        grid-template-columns: 1fr auto;
+        grid-template-areas: "no stars" "name stars" "sub go";
+        align-items: center;
+        column-gap: 10px;
+        row-gap: 2px;
+      }
+      .lv-no { grid-area: no; }
+      .lv-name { grid-area: name; font-size: 19px; }
+      .lv-sub { grid-area: sub; font-size: 12px; }
+      .lv-stars { grid-area: stars; font-size: 17px; text-align: right; }
+      .lv-best { display: none; }
+      .lv-go { grid-area: go; margin-top: 0; justify-self: end; padding: 6px 12px; font-size: 12px; }
+      .help-line { margin-top: 12px; font-size: 12px; padding: 8px 12px; }
+      .overlay { padding: 14px; }
+    }
+    @media (max-height: 560px) and (orientation: landscape) {
+      #overlayStart { align-items: flex-start; }
+      .title { font-size: 42px; }
+      .level-card { min-height: 0; padding: 10px 12px; }
+      .level-list { margin-top: 10px; gap: 8px; }
+      .lv-sub { display: none; }
     }
   </style>
 </head>
 <body>
-  <div id="quest">
-    <b>任务 · 盖一间房子</b>
-    <p id="questStep">先捡起斧子</p>
-    <button type="button" id="buildBtn" disabled>建房子</button>
-  </div>
-  <div id="hud">
-    <p id="tip">右下角先拿斧子再砍树。走近木头会捡起。丢可以把斧子放下。</p>
-    <p id="stretch">后腿还没拉开</p>
-    <div id="bar"><div id="barFill"></div></div>
-    <div class="row">
-      <button type="button" id="p0">普通</button>
-      <button type="button" id="p1">黏脚</button>
-      <button type="button" id="p2">太黏</button>
-      <button type="button" id="jumpBtn">跳</button>
+  <div id="hud" class="hidden">
+    <div id="questCard">
+      <div class="q-head">
+        <span id="questLevel">第 1 关</span>
+        <b id="questName">林间空地</b>
+      </div>
+      <p id="questStep">先捡起斧子</p>
+      <div class="wood-row">
+        <span class="wood-ico"></span>
+        <span id="woodText">木头 0/4</span>
+      </div>
+      <div id="woodBar"><div id="woodFill"></div></div>
+      <button type="button" id="buildBtn" disabled>建房子</button>
     </div>
-    <div class="row">
-      <button type="button" id="camL">左转</button>
-      <button type="button" id="camR">右转</button>
-      <button type="button" id="camUp">抬高</button>
-      <button type="button" id="camDown">放低</button>
-      <button type="button" id="camIn">拉近</button>
-      <button type="button" id="camOut">拉远</button>
+
+    <div id="topRight">
+      <span class="pill" id="timer">00:00</span>
+      <span class="pill" id="starCount" title="海星">★ 0/3</span>
+      <button type="button" class="round" id="muteBtn" title="音效" aria-label="音效">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M4 9v6h4l5 4V5L8 9H4z" fill="currentColor" stroke="none"/>
+          <path class="wave" d="M16.5 8.5a5 5 0 0 1 0 7"/>
+          <path class="wave" d="M19 6a8.5 8.5 0 0 1 0 12"/>
+          <path class="slash" d="M16 9l5 6M21 9l-5 6"/>
+        </svg>
+      </button>
+      <button type="button" class="round" id="menuBtn" title="菜单" aria-label="菜单">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true">
+          <path d="M5 7h14M5 12h14M5 17h14"/>
+        </svg>
+      </button>
+    </div>
+
+    <div id="hintBar"><span id="hintText"></span></div>
+
+    <div id="stickyBar">
+      <span class="sticky-cap">黏度</span>
+      <button type="button" class="preset on" id="preset0" title="轻快">
+        <b>轻快</b><small>走得快</small><span class="lock">未解锁</span>
+      </button>
+      <button type="button" class="preset" id="preset1" title="黏脚">
+        <b>黏脚</b><small>过沟</small><span class="lock">未解锁</span>
+      </button>
+      <button type="button" class="preset" id="preset2" title="超黏">
+        <b>超黏</b><small>远跳</small><span class="lock">未解锁</span>
+      </button>
+    </div>
+
+    <div id="actions">
+      <button type="button" id="dropBtn" disabled title="丢斧子">丢</button>
+      <button type="button" id="jumpBtn" aria-label="跳，按住蓄力">
+        <span class="jump-label">跳</span>
+        <span class="jump-hint">按住蓄力</span>
+      </button>
+      <button type="button" id="actBtn" class="take" aria-label="拿">
+        <svg id="iconTake" viewBox="0 0 64 64" aria-hidden="true">
+          <g>
+            <rect x="17" y="16" width="8" height="20" rx="4"/>
+            <rect x="28" y="10" width="8" height="26" rx="4"/>
+            <rect x="39" y="16" width="8" height="20" rx="4"/>
+            <path d="M15 32h36v7c0 10-7 17-17 17H30C20 56 13 49 13 39v-3c0-2 1-4 2-4z"/>
+            <path d="M48 30c5 2 9 6 9 11 0 3-1.4 5.2-3.4 6.4-1.2-3.4-2.6-8.2-5.6-12.2V30z"/>
+          </g>
+        </svg>
+        <svg id="iconChop" viewBox="0 0 64 64" aria-hidden="true">
+          <g>
+            <path d="M28 24h8v30c0 2.4-1.6 4-4 4s-4-1.6-4-4V24z"/>
+            <path d="M8 12c10 0 18 3 20 7v12c-2 4-10 7-20 7-4-6-4-20 0-26z"/>
+            <path d="M36 16h12c7 2 12 6 12 10s-5 8-12 10H36V16z"/>
+          </g>
+        </svg>
+        <span id="actLabel">拿</span>
+      </button>
+    </div>
+
+    <div id="floaters"></div>
+  </div>
+
+  <div id="toast"></div>
+  <div id="intro"><b id="introTitle"></b><span id="introSub"></span></div>
+
+  <div class="overlay" id="overlayStart">
+    <div class="start-card">
+      <span class="kicker">STICKY FEET ISLAND</span>
+      <h1 class="title">黏脚小岛</h1>
+      <p class="tagline">黏得越牢，跳得越远 —— 砍够木头，把家和灯塔盖起来</p>
+      <div class="level-list" id="levelList"></div>
+      <div class="help-line">点地走路 / WASD · 按住【跳】蓄力 · 1 2 3 切黏度 · 拖画布转视角</div>
     </div>
   </div>
-  <div id="actions">
-    <button type="button" id="dropBtn" disabled title="丢">丢</button>
-    <button type="button" id="actBtn" class="take" aria-label="拿" title="拿">
-      <svg id="iconTake" viewBox="0 0 64 64" aria-hidden="true">
-        <g fill="currentColor">
-          <rect x="17" y="16" width="8" height="20" rx="4"/>
-          <rect x="28" y="10" width="8" height="26" rx="4"/>
-          <rect x="39" y="16" width="8" height="20" rx="4"/>
-          <path d="M15 32h36v7c0 10-7 17-17 17H30C20 56 13 49 13 39v-3c0-2 1-4 2-4z"/>
-          <path d="M48 30c5 2 9 6 9 11 0 3-1.4 5.2-3.4 6.4-1.2-3.4-2.6-8.2-5.6-12.2V30z"/>
-        </g>
-      </svg>
-      <svg id="iconChop" viewBox="0 0 64 64" aria-hidden="true">
-        <g fill="currentColor">
-          <path d="M28 24h8v30c0 2.4-1.6 4-4 4s-4-1.6-4-4V24z"/>
-          <path d="M8 12c10 0 18 3 20 7v12c-2 4-10 7-20 7-4-6-4-20 0-26z"/>
-          <path d="M36 16h12c7 2 12 6 12 10s-5 8-12 10H36V16z"/>
-        </g>
-      </svg>
-    </button>
+
+  <div class="overlay hidden" id="overlayWin">
+    <div class="panel">
+      <h2 id="winTitle">家盖好了！</h2>
+      <p class="sub" id="winSub"></p>
+      <div class="win-stars" id="winStarRow"></div>
+      <div class="stats">
+        <div class="stat"><b id="winTime">00:00</b><span>用时</span></div>
+        <div class="stat"><b id="winStars">0 / 3</b><span>海星</span></div>
+        <div class="stat"><b id="winWoodNeed">-</b><span>木头</span></div>
+      </div>
+      <p class="note" id="winNote"></p>
+      <button type="button" class="btn primary" id="winNext">下一关</button>
+      <button type="button" class="btn" id="winReplay">再玩一次</button>
+      <button type="button" class="btn" id="winMenu">返回选关</button>
+    </div>
   </div>
+
+  <div class="overlay hidden" id="overlayMenu">
+    <div class="panel">
+      <h2>歇一会儿</h2>
+      <p class="sub">黏脚小岛 · 暂停</p>
+      <button type="button" class="btn primary" id="resumeBtn">继续游戏</button>
+      <button type="button" class="btn" id="menuReplayBtn">重玩本关</button>
+      <button type="button" class="btn" id="menuBackBtn">返回选关</button>
+      <button type="button" class="btn" id="menuMuteBtn">音效：开</button>
+      <div class="controls-help">
+        <b>走路</b>：点地面 / WASD / 方向键<br>
+        <b>跳</b>：按住【跳】或空格蓄力，松手起跳；超黏跳最远、走得最慢<br>
+        <b>砍树</b>：点【拿】捡斧子，再点【砍】或直接点树<br>
+        <b>镜头</b>：按住画布拖 / 滚轮 / 双指捏合
+      </div>
+    </div>
+  </div>
+
   <!-- three.js r160.1 MIT -->
   <script src="vendor/three.min.js"></script>
-  <script src="main.js?v=21"></script>
+  <script src="src/config.js?v=2"></script>
+  <script src="src/audio.js?v=2"></script>
+  <script src="src/character.js?v=2"></script>
+  <script src="src/world.js?v=2"></script>
+  <script src="src/game.js?v=2"></script>
 </body>
 </html>

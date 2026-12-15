@@ -46,6 +46,7 @@
 | `zombie` | 豆豆大战僵尸 | 放置 / 策略 | **1280×720** | [ANCHOR](games/zombie/ANCHOR.md) | `test-sim.js` |
 | `cardfight` | 卡牌战斗 | 养成 / 策略 | 多页自适应 | [ANCHOR](games/cardfight/ANCHOR.md) | `test-combat.js` |
 | `stickyfeet` | 黏脚小岛 | 3D / 闯关 | 自适应（手机竖屏 390×844 起） | [ANCHOR](games/stickyfeet/ANCHOR.md) | `test-logic.mjs`、`test-browser.mjs`（需 playwright-core） |
+| `stickyfeet-old` | 黏脚走路原型（旧版归档） | 3D / 原型 | 自适应 | [ANCHOR](games/stickyfeet-old/ANCHOR.md) | 无自动测试 |
 | `roadtest` | 路网原型（首页未挂） | 实验 | 720×1280 | [ANCHOR](games/roadtest/ANCHOR.md) | `test-logic.mjs` |
 | `whale-vs-claude` | 鲸鱼娘大战 Claude | 射击 / 塔防 | 800×600（横屏） | [ANCHOR](games/whale-vs-claude/ANCHOR.md) | `test-auto.mjs` |
 

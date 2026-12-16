@@ -2,7 +2,8 @@
    守护豆豆 · 小队模式（v0.8 · 竖屏 2/3 战场 + 1/3 准备区）
    ------------------------------------------------------------
    准备（时间冻结）→ 点/拖人进格 / 两个一样的合成 → 开战 →
-   清场 → 三选一 → 下一波。每关 20 波；**漏一个怪就输**（没有基地血量）。
+   清场 → 自动回准备 → 下一波。每关 15 波；**漏一个怪就输**（没有基地血量）。
+   2026-12-16：3 种普通敌人 + 4 种 BOSS；击杀攒能量、点右下「潮汐炮」主动清场。
 
    2026-11-20 竖屏定版（对齐《Survival Shelter》结构）：
      上 2/3（0..960） 一整块战场，留给背景图；格子区只占宽 1/3，街道 2/3。
@@ -58,6 +59,14 @@
   const ENEMY_MIN_Y = GRID.y + 14;
   const ENEMY_MAX_Y = GRID.y + GRID.h - 14;
 
+  // 2026-12-16：敌人固定走中间 3 行街面 lanes（和开局 3×3 居中行对齐）。
+  // 短射程 + 站位：前排 3 个位置站人能挡住每条 lane；解锁上下行只是多出后排/支援格，不会突然多出 lanes。
+  function enemyLaneBand() {
+    const laneRows = Math.min(GRID.rows, 3);
+    const r0 = Math.floor((GRID.rows - laneRows) / 2);
+    return [GRID.y + r0 * CELL + 8, GRID.y + (r0 + laneRows) * CELL - 8];
+  }
+
   /* ----------------------------------------------------------
      数据层：兵种 / 稀有度 / 数值 / BOSS 全在 squad-data.js
      （改数值去那个文件；本文件只读）
@@ -68,6 +77,7 @@
 
   const KINDS = DATA.KINDS;
   const RARITY = DATA.RARITY;
+  const ENEMIES = DATA.ENEMIES;
   const BOSS = DATA.BOSS;
   const MASTERY = DATA.MASTERY;
   const AFFIX = DATA.AFFIX;
@@ -361,11 +371,15 @@
   // 属性乘数：攻击 / 血量按兵种基数百分比加，防御是固定减伤（和工程师光环合计封顶 45%）
   const dmgMul = (kind) => 1 + (attrsOf(kind).dmg | 0) * ATTR_PCT.dmg;
   const hpMul = (kind) => 1 + (attrsOf(kind).hp | 0) * ATTR_PCT.hp;
-  const defMul = (kind) => Math.min(0.15, (attrsOf(kind).def | 0) * DEF_PCT);
-  // 合成上限跟「总加点」走：0 点 3 星、2 点 4 星、4 点 5 星
+  // 防御点上限 = 单项上限 × 每点减伤（10 × 2% = 20%）；和工程师光环合计在 damageUnit 里封顶 45%。
+  // 旧版这里写死 0.15，导致第 8~10 点防御点了没收益，已修（2026-12-16）。
+  const defMul = (kind) => Math.min(ATTR_CAP_EACH.def, attrsOf(kind).def | 0) * DEF_PCT;
+  // 合成上限跟「总加点」走：门槛 TUNE.starBreak（默认 [2,4,6]）→ 2 / 3 / 4 / 5 星
+  // 2026-12-16：0 点只能合到 2 星（原来 0 点就能 3 星，第一关两个兵种随便一堆 3 星）
   const maxStarOf = (kind) => {
     const p = totalPointsOf(kind);
-    return Math.min(MAX_STAR, p >= 4 ? 5 : p >= 2 ? 4 : 3);
+    const br = TUNE.starBreak || [2, 4, 6];
+    return Math.min(MAX_STAR, p >= br[2] ? 5 : p >= br[1] ? 4 : p >= br[0] ? 3 : 2);
   };
 
   /* 本关升级：杀怪攒经验，每关最多 TUNE.levelCap（10）次；升级才弹三选一。
@@ -414,7 +428,7 @@
   const G = {
     phase: 'prep',        // prep | battle | choose | win | over
     stage: HIGHEST,       // 当前关卡 1..TUNE.stages
-    wave: 1,              // 当前（或即将开始的）波数，1..TUNE.waves
+    wave: 1,              // 当前（或即将开始的）波数，1..DATA.wavesFor(G.stage)
     coins: TUNE.startCoins,
     slots: new Array(GRID.cols * GRID.rows).fill(null),
     open: new Array(GRID.cols * GRID.rows).fill(false),   // 已解锁格子：开局只有中心 3×3，靠格子卡扩
@@ -436,7 +450,7 @@
     spawnLeft: 0,
     spawnTimer: 0,
     spawnInterval: 0.6,
-    bossKind: null,                                        // 本波还没出场的 BOSS（'minor'/'major'/null）
+    bossKind: null,                                        // 本波还没出场的 BOSS（'minor'/'assassin'/'giant'/'major'/null）
     battleT: 0,                                            // 本波已经打了多久（超时兜底用）
     drag: null,
     shake: 0,
@@ -444,9 +458,14 @@
     flashColor: '255,255,255',
     time: 0,
     baseHit: 0,                                            // 漏怪时基地线红脉冲（不抖屏）
+    tide: 0,                                               // 潮汐炮充能 0..tideMax（跨波保留、每关重置）
+    tideFx: 0,                                             // 潮汐炮冲击波演出剩余时间
+    spawnPlan: [],                                         // 本波出怪顺序（类型数组，不含 BOSS）
+    planIdx: 0,
+    seenTypes: {},                                         // 本关已提示过的特殊敌人（只提示一次）
     toast: '',
     toastT: 0,
-    stats: { kills: 0, merges: 0, best: 1, deaths: 0 },
+    stats: { kills: 0, merges: 0, best: 1, deaths: 0, tides: 0 },
     finished: false,                                   // 本局是否已结算过
     firstClear: false,                                 // 本局是不是该关首通
     pointsGained: 0,                                   // 本局首通拿了多少强化点（结算页显示）
@@ -584,11 +603,17 @@
     lose() {
       [392, 330, 262, 196].forEach((f, i) => setTimeout(() => tone(f, 0.35, 'sawtooth', 0.07), i * 150));
     },
+    tide() {
+      noise(0.35, 0.09, 2400);
+      tone(660, 0.32, 'sine', 0.11, 180);
+      setTimeout(() => tone(990, 0.22, 'triangle', 0.06, 330), 70);
+    },
   };
 
   const MUTE_BTN = { x: 592, y: 12, w: 104, h: 84 };
   const PANEL_BTN = { x: 470, y: 12, w: 110, h: 84 };
   const SPEED_BTN = { x: 350, y: 12, w: 104, h: 84 };   // 战斗倍速 ×1 / ×2 / ×3
+  const TIDE_BTN = { x: 612, y: 842, r: 58 };            // 战斗主动技能「潮汐炮」圆形按钮（在战场右下，桌面战斗镜头可见；别压到右下角的 HTML 入口）
   const SAVE_BTN = { x: 24, y: 20, w: 76, h: 44 };      // 养成面板：导出存档
   const LOAD_BTN = { x: 108, y: 20, w: 76, h: 44 };     // 养成面板：导入存档
   const RESET_BTN = { x: 250, y: 1362, w: 220, h: 44 }; // 养成面板：重置强化点（全额退回）
@@ -909,12 +934,13 @@
     // 待命区不保留：开战就清掉（只当合成中转站用）
     G.bench.fill(null);
     G.pick = null;
-    // BOSS 波：小 BOSS 5/10/15，大 BOSS 20；BOSS 最后出场，不占小兵名额
-    G.bossKind = DATA.isBossWave(G.wave)
-      ? (G.wave === BOSS.major.wave ? 'major' : 'minor') : null;
-    G.spawnLeft = waveCount(G.wave) + (G.bossKind ? 1 : 0);
-    G.spawnInterval = Math.max(0.22, TUNE.spawnBase - G.wave * TUNE.spawnDrop);
-    G.spawnTimer = 0.35;
+    // BOSS 波按关卡查表（BOSS_SCHEDULE）；BOSS 最后出场，不占小兵名额
+    G.bossKind = DATA.bossForWave(G.wave, G.stage);
+    G.spawnPlan = DATA.wavePlan(G.wave, G.stage);
+    G.planIdx = 0;
+    G.spawnLeft = G.spawnPlan.length + (G.bossKind ? 1 : 0);
+    G.spawnInterval = Math.max(0.15, TUNE.spawnBase - G.wave * TUNE.spawnDrop);
+    G.spawnTimer = 0.25;
     G.battleT = 0;
     G.bullets.length = 0;
     G.enemies.length = 0;
@@ -925,29 +951,36 @@
     G.shells.length = 0;
     for (const u of G.slots) if (u) u.cd = 0;
     SFX.battle();
-    toast(G.bossKind ? `第 ${G.wave} 波 · BOSS 来了` : `第 ${G.wave} 波`);
+    toast(G.bossKind ? `第 ${G.wave} 波 · ${BOSS[G.bossKind].name} 来了` : `第 ${G.wave} 波`);
     layoutStage(true);
   }
 
-  // bossKind：不传 = 普通小兵；'minor' / 'major' = BOSS
-  function spawnEnemy(bossKind) {
+  // bossKind：不传 = 普通敌人；'minor'/'assassin'/'giant'/'major' = BOSS
+  // type：普通敌人种类（'grunt' / 'runner' / 'brute'），默认小兵；BOSS 忽略 type
+  function spawnEnemy(bossKind, type) {
     const boss = bossKind ? BOSS[bossKind] : null;
-    const hp = waveHp(G.wave) * (boss ? boss.hpMul : 1);
+    const def = boss || ENEMIES[type] || ENEMIES.grunt;
+    const hp = waveHp(G.wave) * (boss ? boss.hpMul : def.hpMul);
+    const band = enemyLaneBand();
     // 敌人防御：波数/关卡越高压得越硬；难度靠血+防，不靠数量（2026-11-20 主人定）
     const armor = Math.min(TUNE.enemyArmorMax,
-      (boss ? boss.armor : 0) + TUNE.enemyArmorPerWave * (G.wave - 1) + TUNE.enemyArmorPerStage * (G.stage - 1));
+      (def.armor || 0) + TUNE.enemyArmorPerWave * (G.wave - 1) + TUNE.enemyArmorPerStage * (G.stage - 1));
     G.enemies.push({
+      type: boss ? null : def.id,
       x: SPAWN_X - rand(0, 24),      // 从右侧街道边进来（不跑出屏幕外）
-      y: boss ? ENEMY_MIN_Y + (ENEMY_MAX_Y - ENEMY_MIN_Y) * rand(0.2, 0.8)
-              : rand(ENEMY_MIN_Y, ENEMY_MAX_Y),
+      y: boss ? band[0] + (band[1] - band[0]) * rand(0.2, 0.8)
+              : rand(band[0], band[1]),
       hp, maxHp: hp,
-      speed: waveSpeed(G.wave) * rand(0.9, 1.1) * (boss ? boss.speedMul : 1),
-      atk: waveEnemyAtk(G.wave) * (boss ? boss.atkMul : 1),
+      speed: waveSpeed(G.wave) * rand(0.9, 1.1) * (boss ? boss.speedMul : def.speedMul),
+      atk: waveEnemyAtk(G.wave) * (boss ? boss.atkMul : def.atkMul),
       atkCd: rand(0.2, 0.9),
       atkTarget: null,
-      r: boss ? boss.r : TUNE.enemyR,
+      r: boss ? boss.r : def.r,
       armor,
       boss: bossKind || null,
+      leap: !!def.leap,              // 疾行者：不被单位阻挡（直冲基地）
+      xp: def.xp || 1,
+      slowT: 0,                      // 潮汐炮减速剩余时间
       t: rand(0, 6.28),
       runT: rand(0, 6.28),
       dustT: rand(0, 0.12),
@@ -1034,7 +1067,7 @@
 
     const gain = TUNE.waveBonusBase + G.wave * TUNE.waveBonusPer;
     G.coins += gain;
-    if (G.wave >= TUNE.waves) {
+    if (G.wave >= DATA.wavesFor(G.stage)) {
       G.phase = 'win';
       G.flash = 0.6;
       SFX.win();
@@ -1048,8 +1081,9 @@
       return;
     }
     G.wave++;
-    G.refreshCount = 0;                 // 每波结束免费刷一次，付费刷新从 10 重新起价
-    rollBenchFree();                    // 清波只白送 1 个候选（原来整批免费刷 3 个，太强）
+    G.refreshCount = 0;                 // 每波结束付费刷新从基础价重新起价
+    // 2026-12-16：白送候选改成每 freeBenchEvery 波一次（默认 2），第一关不再每波塞一个人
+    if (G.wave % Math.max(1, TUNE.freeBenchEvery || 1) === 0) rollBenchFree();
     SFX.clear();
     G.phase = 'prep';                   // 三选一只在升级时弹，清波直接回准备
     toast(`第 ${G.wave - 1} 波清除  +${gain} 金币`);
@@ -1099,7 +1133,12 @@
     G.flashes.length = 0;
     G.shells.length = 0;
     G.spawnLeft = 0;
-    G.stats = { kills: 0, merges: 0, best: 1, deaths: 0 };
+    G.spawnPlan = [];
+    G.planIdx = 0;
+    G.seenTypes = {};
+    G.tide = 0;
+    G.tideFx = 0;
+    G.stats = { kills: 0, merges: 0, best: 1, deaths: 0, tides: 0 };
     G.finished = false;
     G.firstClear = false;
     G.pointsGained = 0;
@@ -1372,6 +1411,12 @@
       return;
     }
 
+    // 潮汐炮：战斗中点战场右下的圆形按钮（准备阶段不显示、不触发）
+    if (G.phase === 'battle' && Math.hypot(p.x - TIDE_BTN.x, p.y - TIDE_BTN.y) <= TIDE_BTN.r + 10) {
+      useTide();
+      return;
+    }
+
     if (G.phase === 'choose') {
       const rects = choiceRects();
       for (let i = 0; i < rects.length; i++) {
@@ -1601,6 +1646,7 @@
     if (G.shake > 0) G.shake = Math.max(0, G.shake - dt * 60);
     if (G.flash > 0) G.flash = Math.max(0, G.flash - dt * 2.4);
     if (G.baseHit > 0) G.baseHit = Math.max(0, G.baseHit - dt);
+    if (G.tideFx > 0) G.tideFx = Math.max(0, G.tideFx - dt);
 
     countAux();
 
@@ -1663,7 +1709,6 @@
     for (const u of G.slots) {
       if (!u) continue;
       if (u.fxT > 0) u.fxT -= dt;
-      if (u.recoilT > 0) u.recoilT = Math.max(0, u.recoilT - dt);
     }
     for (const u of G.bench) if (u && u.fxT > 0) u.fxT -= dt;
   }
@@ -1694,9 +1739,18 @@
     G.spawnTimer -= dt;
     if (G.spawnTimer <= 0) {
       // 本波最后一只 = BOSS（BOSS 压轴）
-      const boss = G.bossKind && G.spawnLeft === 1 ? G.bossKind : null;
-      spawnEnemy(boss);
-      if (boss) G.bossKind = null;
+      if (G.bossKind && G.spawnLeft === 1) {
+        const boss = G.bossKind;
+        G.bossKind = null;
+        spawnEnemy(boss);
+      } else {
+        const type = G.spawnPlan[G.planIdx++] || 'grunt';
+        if (type !== 'grunt' && !G.seenTypes[type] && ENEMIES[type]) {
+          G.seenTypes[type] = true;
+          toast(type === 'runner' ? '疾行者出现：不会被阻挡，直冲基地' : '铁甲兵出现：血厚甲硬，慢慢啃前排');
+        }
+        spawnEnemy(null, type);
+      }
       G.spawnTimer = G.spawnInterval;
     }
   }
@@ -1707,9 +1761,11 @@
       if (e.dead) continue;
       e.t += dt * 6;
       if (e.hitT > 0) e.hitT = Math.max(0, e.hitT - dt);
+      if (e.slowT > 0) e.slowT = Math.max(0, e.slowT - dt);
 
       // 面前有单位：停下来打它（原版的僵尸围人）
-      const blocker = blockingUnit(e, units);
+      // 疾行者（leap）不啃单位：从防线缝隙直冲基地 —— 漏了直接输，必须优先打死
+      const blocker = e.leap ? null : blockingUnit(e, units);
       if (blocker) {
         e.atkTarget = blocker;
         e.atkCd -= dt;
@@ -1740,7 +1796,8 @@
         });
       }
 
-      e.x -= e.speed * dt;                 // 从右往左压
+      const slowMul = e.slowT > 0 ? (1 - (TUNE.tideSlow || 0)) : 1;
+      e.x -= e.speed * slowMul * dt;       // 从右往左压
       if (e.x <= BASE_X + 10) {
         // 漏一个怪就输：没有基地血条，这条底线就是「家」，破了当场结束
         e.dead = true;
@@ -1871,8 +1928,6 @@
         star: u.star,
       });
     }
-    u.recoilT = 0.14;
-    u.recoilAng = mainAng;
     SFX.shoot(u.kind);
     G.bits.push({
       x: muzzleX, y: muzzleY + rand(-6, 6), vx: rand(60, 140), vy: rand(-40, 40),
@@ -1982,7 +2037,12 @@
   function killEnemy(e) {
     e.dead = true;
     G.stats.kills++;
-    gainXP(e.boss ? TUNE.xpBoss : 1);
+    gainXP(e.boss ? TUNE.xpBoss : (e.xp || 1));
+    // 潮汐炮充能：击杀攒能量（铁甲兵 xp=2 多给，BOSS 额外多给）
+    const gain = e.boss ? (TUNE.tideBossKill || 8) : (TUNE.tideKill || 0.35) * (e.xp || 1);
+    const beforeTide = G.tide;
+    G.tide = Math.min(TUNE.tideMax || 100, G.tide + gain);
+    if (beforeTide < tideMax() && G.tide >= tideMax()) toast('潮汐炮就绪！点右下角按钮释放');
     SFX.kill();
     // 割草：爆汁多给一点，但仍是局部粒子，不整屏闪
     for (let n = 0; n < 14; n++) {
@@ -1992,6 +2052,56 @@
         life: rand(0.25, 0.55), max: 0.55, color: n % 3 ? '#ff8a70' : '#ffd0a0', size: rand(2, 5),
       });
     }
+  }
+
+  /* ----------------------------------------------------------
+     主动技能：潮汐炮（2026-12-16）
+     ----------------------------------------------------------
+     击杀攒能量 → 满了点战场右下的圆形按钮 → 全屏伤害 + 减速。
+     跨波保留、每关重置；不点也能通关，给关键波次（BOSS 波 / 快漏怪时）一个爆发手段。
+     */
+
+  function tideMax() { return TUNE.tideMax || 100; }
+  function tideReady() { return G.tide >= tideMax(); }
+
+  function useTide() {
+    if (G.phase !== 'battle') return false;
+    if (!tideReady()) { toast('潮汐炮还在充能'); return false; }
+    if (!G.enemies.some((e) => !e.dead)) return false;
+    G.tide = 0;
+    G.tideFx = 0.55;
+    G.stats.tides = (G.stats.tides || 0) + 1;
+    const dmg = waveHp(G.wave) * (TUNE.tideDmgMul || 5);
+    const slowDur = TUNE.tideSlowDur || 2.2;
+    const cx = W * 0.62;
+    const cy = GRID.y + GRID.h / 2;
+    G.rings.push({ x: cx, y: cy, r: 40, life: 0.62, maxLife: 0.62, color: '120,220,255' });
+    G.rings.push({ x: cx, y: cy, r: 8, life: 0.5, maxLife: 0.5, color: '220,248,255' });
+    for (let n = 0; n < 42 && G.bits.length < 240; n++) {
+      const a = rand(0, Math.PI * 2);
+      const rr2 = rand(50, 320);
+      G.bits.push({
+        x: cx + Math.cos(a) * rr2 * 0.8, y: cy + Math.sin(a) * rr2 * 0.55,
+        vx: rand(-180, -40), vy: rand(-150, -30),
+        life: rand(0.35, 0.75), max: 0.75,
+        color: n % 3 ? '#7fe9ff' : '#d6f7ff', size: rand(2, 6),
+      });
+    }
+    for (const e of G.enemies) {
+      if (e.dead) continue;
+      const dealt = dmg * (1 - (e.armor || 0));
+      e.hp -= dealt;
+      e.hitT = 0.16;
+      e.slowT = Math.max(e.slowT || 0, slowDur);
+      if (G.floats.length < 56) {
+        addFloat(e.x + rand(-16, 16), e.y - e.r - 10, String(Math.round(dealt)),
+          '#9fe9ff', e.boss ? 28 : 22, rand(-110, -60));
+      }
+      if (e.hp <= 0) killEnemy(e);
+    }
+    SFX.tide();
+    toast('潮汐炮！');
+    return true;
   }
 
   function updateBits(dt) {
@@ -2076,6 +2186,7 @@
     drawBits(c);
     drawBullets(c);
     drawRings(c);
+    drawTideFx(c);
     drawFloats(c);
 
     if (G.drag) {
@@ -2742,7 +2853,10 @@
     const sizeScale = Math.sqrt((u.w || 1) * (u.h || 1));
     // 单位本体按格子比例长：1×1 约占格子的 70%，大单位随占格放大（原版也是本体略大于格子）
     const body = CELL * 0.34 * sizeScale * sc * (1 + (star - 1) * 0.04);
-    const bob = Math.sin(G.time * 3 + x * 0.01) * 1.6;
+    // 2026-12-16 主人反馈：开枪时整个人平移/晃动是负动效。战斗中身体完全静止；
+    // 只有准备阶段保留轻微呼吸（上阵后不再整体摇）。
+    const prep = G.phase === 'prep';
+    const bob = prep ? Math.sin(G.time * 3 + x * 0.01) * 1.6 : 0;
 
     // 编队框：按占格画矩形（1×1 方、1×2 竖长、2×2 大方），不是一律正方形
     const fw = (u.w || 1) * CELL * 0.95 * sc;
@@ -2789,25 +2903,16 @@
 
     drawStarAura(c, x, footY, spriteH, body, star, 'ground', bare, awakened, k.color);
 
-    const heavyGun = k.id === 'cannon' || k.id === 'mortar';
-    const recoiling = (u.recoilT || 0) > 0;
-    const recoilKick = recoiling
-      ? Math.sin((u.recoilT / 0.14) * Math.PI) * (heavyGun ? 9 : 5)
-      : 0;
-    const rcx = recoiling ? -Math.cos(u.recoilAng || 0) * recoilKick : 0;
-    const rcy = recoiling ? -Math.sin(u.recoilAng || 0) * recoilKick : 0;
-
     if (unitImg) {
-      // 待机呼吸/轻摆：准备阶段明显一点，战斗中收小，避免干扰读条
-      const prep = G.phase === 'prep';
+      // 待机呼吸/轻摆只留在准备阶段；战斗中立牌纹丝不动
       const phase = x * 0.013 + star * 0.7;
-      const sway = Math.sin(G.time * (prep ? 1.8 : 1.2) + phase) * (prep ? 0.012 : 0.004);
-      const float = Math.sin(G.time * (prep ? 2.3 : 1.5) + phase) * (prep ? 1.2 : 0.4);
+      const sway = prep ? Math.sin(G.time * 1.8 + phase) * 0.012 : 0;
+      const float = prep ? Math.sin(G.time * 2.3 + phase) * 1.2 : 0;
       const tint5 = star >= 5 && !awakened && 'filter' in c ? STAR_TINT_5 : null;
-      const drawCx = x + rcx;
+      const drawCx = x;
       drawStarAura(c, drawCx, footY, spriteH, body, star, 'behind', bare, awakened, k.color);
       c.save();
-      c.translate(drawCx, footY + float + rcy);
+      c.translate(drawCx, footY + float);
       c.rotate(sway);
       if (star >= 5 && !awakened) {
         const rimF = 'filter' in c ? STAR_RIM_FILTER : null;
@@ -2862,7 +2967,7 @@
     } else {
       // 枪管（朝右，面对敌人）
       c.save();
-      c.translate(x + rcx, y + bob + rcy);
+      c.translate(x, y + bob);
       c.fillStyle = k.deep;
       rr(c, body * 0.52, -body * 0.26, body * 1.02, body * 0.30, 4);
       c.fill();
@@ -2920,8 +3025,8 @@
     if (u.hp < u.maxHp) {
       const pct = clamp(u.hp / u.maxHp, 0, 1);
       const bw2 = unitImg ? spriteH * 0.62 : body * 1.9;
-      const hx = x + rcx - bw2 / 2;
-      const hy = (unitImg ? footY - spriteH : by) - 8 * sc + rcy;
+      const hx = x - bw2 / 2;
+      const hy = (unitImg ? footY - spriteH : by) - 8 * sc;
       c.fillStyle = 'rgba(0,0,0,0.55)';
       rr(c, hx, hy, bw2, 6 * sc, 3 * sc);
       c.fill();
@@ -2934,12 +3039,13 @@
   function drawEnemy(c, e) {
     const r = e.r;
     const boss = e.boss ? BOSS[e.boss] : null;
-    const enemyKey = e.boss === 'minor' ? 'boss-minor' : e.boss === 'major' ? 'boss-major' : 'grunt';
+    const def = boss || ENEMIES[e.type] || ENEMIES.grunt;
+    const enemyKey = def.art || (boss ? 'boss-' + e.boss : 'grunt');
     const enemyImg = enemyArt(enemyKey);
 
     const biting = !!e.atkTarget;
     const moving = !biting;
-    const runAmp = e.boss ? 0.5 : 1;
+    const runAmp = e.boss ? 0.5 : (e.leap ? 1.15 : 1);
     const stride = moving ? Math.sin(e.runT || 0) : 0;
     const lunge = biting ? Math.max(0, Math.sin(e.t * 3)) * 4 : 0;
     const wob = biting ? Math.sin(e.t) * 2 : 0;
@@ -2955,6 +3061,17 @@
     c.beginPath();
     c.ellipse(e.x, footY, shadowRx, shadowRx * 0.3, 0, 0, Math.PI * 2);
     c.fill();
+
+    // 潮汐炮减速：脚下冰蓝环
+    if (e.slowT > 0) {
+      c.save();
+      c.strokeStyle = 'rgba(120,220,255,0.62)';
+      c.lineWidth = 2;
+      c.beginPath();
+      c.ellipse(e.x, footY, Math.max(14, shadowRx * 1.3), Math.max(4, shadowRx * 0.4), 0, 0, Math.PI * 2);
+      c.stroke();
+      c.restore();
+    }
 
     // BOSS：外圈光环 + 头顶两只角（贴图里已有角则跳过）
     if (boss) {
@@ -3007,7 +3124,7 @@
           c.lineCap = 'round';
           c.beginPath();
           c.moveTo(lineX0 + i * 4, ly);
-          c.lineTo(lineX0 + 14 + i * 5, ly + (i - 1) * 2);
+          c.lineTo(lineX0 + (14 + i * 5) * (e.leap ? 1.7 : 1), ly + (i - 1) * 2);
           c.stroke();
         }
       }
@@ -3019,8 +3136,8 @@
         c.scale(1 + stride * 0.03 * runAmp, 1 - stride * 0.05 * runAmp);
       }
       const g = c.createLinearGradient(0, -r, 0, r);
-      g.addColorStop(0, biting ? '#ff9a72' : (boss ? boss.color : '#ff7a62'));
-      g.addColorStop(1, boss ? boss.deep : '#a92f28');
+      g.addColorStop(0, biting ? '#ff9a72' : def.color);
+      g.addColorStop(1, def.deep);
       c.fillStyle = g;
       c.beginPath();
       c.arc(0, -r * 0.05, r, 0, Math.PI * 2);
@@ -3063,7 +3180,7 @@
       c.fillStyle = 'rgba(0,0,0,0.5)';
       rr(c, hx, hy, w, hh, hh / 2);
       c.fill();
-      c.fillStyle = boss ? (boss.color === '#ff3b3b' ? '#ff8a6b' : '#d08cff') : '#6ee7a0';
+      c.fillStyle = boss ? (boss.bar || '#d08cff') : (e.type === 'brute' ? '#8fd6ff' : '#6ee7a0');
       rr(c, hx, hy, Math.max(0, w * (e.hp / e.maxHp)), hh, hh / 2);
       c.fill();
     }
@@ -3216,6 +3333,82 @@
     c.globalAlpha = 1;
   }
 
+  // 潮汐炮演出：横扫街面的三道水波（局部特效，不整屏闪白）
+  function drawTideFx(c) {
+    if (G.tideFx <= 0) return;
+    const k = Math.min(1, G.tideFx / 0.55);
+    const cy = GRID.y + GRID.h / 2;
+    c.save();
+    c.globalCompositeOperation = 'lighter';
+    c.globalAlpha = 0.26 + 0.34 * k;
+    c.lineCap = 'round';
+    for (let i = 0; i < 3; i++) {
+      c.strokeStyle = i === 1 ? 'rgba(215,248,255,0.9)' : 'rgba(110,220,255,0.85)';
+      c.lineWidth = 8 - i * 2;
+      c.beginPath();
+      for (let x = -10; x <= W + 10; x += 18) {
+        const y = cy + (i - 1) * 48 + Math.sin(x * 0.028 + (1 - k) * 9 + i * 1.3) * (56 + i * 16);
+        if (x === -10) c.moveTo(x, y); else c.lineTo(x, y);
+      }
+      c.stroke();
+    }
+    c.restore();
+  }
+
+  // 潮汐炮按钮：战斗时显示在战场右下；外圈是充能进度，满了会发光
+  function drawTideButton(c) {
+    if (G.phase !== 'battle') return;
+    const b = TIDE_BTN;
+    const max = tideMax();
+    const p = clamp(G.tide / max, 0, 1);
+    const ready = p >= 1;
+    const pulse = ready ? 0.5 + 0.5 * Math.sin(G.time * 6) : 0;
+    c.save();
+    c.beginPath();
+    c.arc(b.x, b.y, b.r, 0, Math.PI * 2);
+    c.fillStyle = ready ? 'rgba(18,68,94,0.92)' : 'rgba(14,24,38,0.85)';
+    c.fill();
+    c.lineWidth = 2;
+    c.strokeStyle = ready ? 'rgba(159,240,255,0.9)' : 'rgba(110,160,210,0.32)';
+    c.stroke();
+
+    // 充能环
+    if (p > 0.01) {
+      c.beginPath();
+      c.arc(b.x, b.y, b.r + 7, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * p);
+      c.strokeStyle = ready ? '#b8f6ff' : '#4fc3ef';
+      c.lineWidth = 7;
+      c.lineCap = 'round';
+      if (ready) { c.shadowColor = '#7fe9ff'; c.shadowBlur = 14 + pulse * 12; }
+      c.stroke();
+      c.shadowBlur = 0;
+    }
+
+    // 图标：三道水波
+    c.strokeStyle = ready ? '#d6f7ff' : 'rgba(160,205,230,0.7)';
+    c.lineWidth = 3;
+    c.lineCap = 'round';
+    for (let i = 0; i < 3; i++) {
+      const yy = b.y - 28 + i * 12;
+      c.beginPath();
+      for (let x = -26; x <= 26; x += 6) {
+        const y = yy + Math.sin((x + 26) * 0.13 + i * 0.9 + (ready ? G.time * 4 : 0)) * 4;
+        if (x === -26) c.moveTo(b.x + x, y); else c.lineTo(b.x + x, y);
+      }
+      c.stroke();
+    }
+
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    c.font = '900 21px "PingFang SC","Microsoft YaHei",system-ui,sans-serif';
+    c.fillStyle = ready ? '#f2fdff' : '#9fc2d8';
+    c.fillText('潮汐炮', b.x, b.y + 26);
+    c.font = '700 15px "PingFang SC",system-ui,sans-serif';
+    c.fillStyle = ready ? '#9ff0ff' : 'rgba(150,185,210,0.85)';
+    c.fillText(ready ? '点我释放' : Math.floor(p * 100) + '%', b.x, b.y + 46);
+    c.restore();
+  }
+
   // 金币总额：放在下半区（准备区），和刷新按钮同一条动线
   function drawCoinChip(c) {
     const r = COIN;
@@ -3269,12 +3462,17 @@
     c.fillStyle = topFade;
     c.fillRect(0, 0, W, 76);
 
+    // 本关波数与 BOSS 表（2026-12-16 起每关波数不同）
+    const wmax = DATA.wavesFor(G.stage);
+    const sched = DATA.bossSchedule(G.stage);
+    const schedWaves = Object.keys(sched).map(Number).sort((a, b) => a - b);
+
     // 顶栏：关卡 / 波次 / 剩余（金币已经挪到下半区）
     c.textBaseline = 'middle';
     c.textAlign = 'left';
-    c.font = '900 30px "PingFang SC","Microsoft YaHei",system-ui,sans-serif';
+    c.font = '900 27px "PingFang SC","Microsoft YaHei",system-ui,sans-serif';
     c.fillStyle = '#e9f1ff';
-    c.fillText(`${TUNE.worldName || '第一世界'} · 第 ${G.stage} 关 · ${G.wave}/${TUNE.waves} 波`, 24, 38);
+    c.fillText(`${TUNE.worldName || '第一世界'} · 第 ${G.stage} 关 · ${G.wave}/${wmax} 波`, 24, 38);
 
     c.font = '700 20px "PingFang SC",system-ui,sans-serif';
     c.fillStyle = G.phase === 'battle' ? 'rgba(255,150,120,0.95)' : '#b4c2d6';
@@ -3293,13 +3491,15 @@
     rr(c, px, py, pw, ph, 4);
     c.fillStyle = 'rgba(150,180,220,0.16)';
     c.fill();
-    rr(c, px, py, (pw * Math.min(G.wave - 1, TUNE.waves)) / TUNE.waves, ph, 4);
+    rr(c, px, py, (pw * Math.min(G.wave - 1, wmax)) / wmax, ph, 4);
     c.fillStyle = '#6ec8ff';
     c.fill();
-    // BOSS 波在进度条上做标记：5/10/15 小 BOSS，20 大 BOSS
-    for (const bw of BOSS.minor.waves) {
-      const bx = px + (pw * (bw - 1)) / TUNE.waves;
-      c.fillStyle = 'rgba(192,92,255,0.9)';
+    // BOSS 波标记：每个 BOSS 波一个三角，颜色跟着 BOSS 走；本关最后一只 BOSS 压条尾
+    for (const bw of schedWaves) {
+      if (bw === wmax) continue;
+      const bk = sched[bw];
+      const bx = px + (pw * (bw - 1)) / wmax;
+      c.fillStyle = (BOSS[bk] && BOSS[bk].color) || '#c05cff';
       c.beginPath();
       c.moveTo(bx - 5, py - 4);
       c.lineTo(bx + 5, py - 4);
@@ -3308,7 +3508,8 @@
       c.fill();
     }
     const mbx = px + pw - 1;
-    c.fillStyle = 'rgba(255,90,90,0.95)';
+    const lastBoss = BOSS[sched[wmax]];
+    c.fillStyle = (lastBoss && lastBoss.color) || 'rgba(255,90,90,0.95)';
     c.beginPath();
     c.moveTo(mbx - 6, py - 5);
     c.lineTo(mbx + 1, py - 5);
@@ -3372,6 +3573,8 @@
     c.font = '700 24px "PingFang SC",system-ui,sans-serif';
     c.fillStyle = muted ? '#a9b7cc' : '#8fd8ff';
     c.fillText(muted ? '静音' : '音效', MUTE_BTN.x + MUTE_BTN.w / 2, MUTE_BTN.y + MUTE_BTN.h / 2);
+
+    if (G.phase === 'battle') drawTideButton(c);
 
     // 选中单位：脚下高亮圈（点按合成）
     if (G.pick && G.pick.unit && G.pick.unit.cell >= 0) {
@@ -3644,7 +3847,7 @@
     c.fillText(`强化点 ${SAVE.pts} · 上限 ${attrCap()} · +${Math.round(ATTR_PCT.dmg * 100)}%攻 · Lv.${G.level}/${TUNE.levelCap}`, W / 2, 82);
     c.fillStyle = '#a9b7cc';
     c.font = '600 20px "PingFang SC","Microsoft YaHei",system-ui,sans-serif';
-    c.fillText('点卡进详情升级 · 专精 5/7/9/10 解锁', W / 2, 106);
+    c.fillText('点卡进详情加点 · 合星门槛 2/4/6 点 → 3/4/5 星', W / 2, 106);
 
     c.textAlign = 'right';
     c.font = '800 24px "PingFang SC",system-ui,sans-serif';
@@ -3987,7 +4190,7 @@
     c.fillStyle = '#dbe8ff';
     c.fillText(
       win
-        ? (last ? `第 ${G.stage} 关 · ${TUNE.waves} 波全部清完` : `第 ${G.stage} 关守住 · ${TUNE.waves} 波`)
+        ? (last ? `第 ${G.stage} 关 · ${DATA.wavesFor(G.stage)} 波全部清完` : `第 ${G.stage} 关守住 · ${DATA.wavesFor(G.stage)} 波`)
         : `第 ${G.stage} 关 · 第 ${G.wave} 波有敌人漏过去了`,
       W / 2, 640);
 
@@ -4218,6 +4421,9 @@
     CELL_SHAPES, makeCellCard, makeBenchItem, isCellCard, canPlaceCell: cellAnchorOk, placeCell, resetOpen,
     unitDmg, unitRate, unitRange,
     masteryOf, MASTERY, AFFIX, panelRows, attrBtnRects, detailRects,
+    useTide, tideReady, tideMax, killEnemy, defMul, ENEMIES, BOSS, TIDE_BTN,
+    wavePlan: DATA.wavePlan, waveMix: DATA.waveMix, bossForWave: DATA.bossForWave,
+    wavesFor: DATA.wavesFor, bossSchedule: DATA.bossSchedule,
     HIGHEST, saveStage, layoutStage,
     GRID, BENCH, BTN, SPEED_BTN, PANEL_BTN, MUTE_BTN, COIN, CELL, KINDS, TUNE, MAX_STAR, STAR: MAX_STAR,
     STAGE: { W, H }, SPAWN_X, BASE_X,

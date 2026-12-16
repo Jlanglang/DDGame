@@ -380,6 +380,10 @@ async function main() {
     const s = window.__squad, a = window.__squadApi;
     const u = s.slots[18];
     s.bench[2] = a.makeUnit(u.kind, u.star);
+    // 2026-12-16：0 点只能合到 2 星；临时给这个兵种 2 点解锁 3 星，测「点按合成」
+    window.__tapKind = u.kind;
+    window.__tapOld = a.SAVE.attrs[u.kind].dmg;
+    a.SAVE.attrs[u.kind].dmg = Math.max(2, a.SAVE.attrs[u.kind].dmg);
     return true;
   })()`);
   const tapBefore = await ev('window.__squad.slots[18].star');
@@ -398,6 +402,12 @@ async function main() {
   ok('点按选中单位', picked);
   ok('点按合成：星级 +1', tapAfter === tapBefore + 1, { tapBefore, tapAfter });
   ok('点按合成：待命区清空', await ev('window.__squad.bench[2] === null'));
+  await ev(`(() => {
+    const a = window.__squadApi;
+    a.SAVE.attrs[window.__tapKind].dmg = window.__tapOld;
+    delete window.__tapKind; delete window.__tapOld;
+    return true;
+  })()`);
 
   /* 4.6 场上拖回待命区（原版回收），再拖回去 */
   await mouseDrag(geo.slot0, await benchPos(0));
@@ -488,6 +498,7 @@ async function main() {
     const s = window.__squad;
     s.bench.fill(null);
     s.phase = 'battle';
+    s.wave = 1;              // 清完第 1 波 → 第 2 波（每 2 波白送一次）
     // 故意塞残留子弹和尸体，验证清波后画面不留垃圾
     s.bullets.push({ x: 1, y: 1, vx: 0, vy: 0, life: 1, dmg: 1, hit: [], size: 1, star: 1, color: '#fff' });
     s.enemies.push({ x: 1, y: 1, hp: 1, maxHp: 1, dead: true });
@@ -498,6 +509,203 @@ async function main() {
   ok('清波后付费刷新计数归零', await ev('window.__squad.refreshCount') === 0);
   ok('清波后直接回准备（三选一只跟升级）', await ev('window.__squad.phase') === 'prep');
   ok('清波后不留子弹/尸体', await ev('window.__squad.bullets.length === 0 && window.__squad.enemies.length === 0'));
+  const freeCadence = await ev(`(() => {
+    const s = window.__squad;
+    s.bench.fill(null); s.phase = 'battle'; s.wave = 2;   // 清完第 2 波 → 第 3 波（奇数波不白送）
+    window.__squadApi.settleWave();
+    const oddFree = s.bench.some(Boolean);
+    s.bench.fill(null); s.phase = 'battle'; s.wave = 3;   // 清完第 3 波 → 第 4 波（白送）
+    window.__squadApi.settleWave();
+    const evenFree = s.bench.some(Boolean);
+    return { oddFree, evenFree, every: window.__squadApi.TUNE.freeBenchEvery };
+  })()`);
+  ok('白送候选每 2 波一次（奇数波不送、偶数波送）', freeCadence.every === 2 && freeCadence.oddFree === false && freeCadence.evenFree === true, freeCadence);
+
+  /* 8. 2026-12-16 新内容：敌人种类 / BOSS 种类 / 潮汐炮 */
+  const dataChk = await ev(`(() => {
+    const a = window.__squadApi;
+    const count = (p, t) => p.filter((x) => x === t).length;
+    const p1 = a.wavePlan(8, 1), p2 = a.wavePlan(8, 2), p3 = a.wavePlan(8, 3);
+    return {
+      enemyKinds: Object.keys(a.ENEMIES).sort().join(','),
+      bossStage5: [5, 9, 13, 15].map((w) => a.bossForWave(w, 5)).join(','),
+      bossStage1: [4, 8].map((w) => a.bossForWave(w, 1)).join(','),
+      waveCounts: [1, 2, 3, 4, 5].map((st) => a.wavesFor(st)).join(','),
+      p1GruntOnly: p1.every((x) => x === 'grunt'),
+      lenOk: p1.length === Math.round(a.TUNE.countBase + 8 * a.TUNE.countPerWave),
+      r2: count(p2, 'runner'), b2: count(p2, 'brute'),
+      r3: count(p3, 'runner'), b3: count(p3, 'brute'),
+      leap: a.ENEMIES.runner.leap === true,
+    };
+  })()`);
+  ok('3 种敌人：小兵 / 疾行者 / 铁甲兵', dataChk.enemyKinds === 'brute,grunt,runner', dataChk);
+  ok('第 5 关 4 个 BOSS 波各一种 BOSS', dataChk.bossStage5 === 'minor,assassin,giant,major', dataChk);
+  ok('第 1 关 8 波、BOSS 只有指挥官/土豆巨人', dataChk.bossStage1 === 'minor,giant' && dataChk.waveCounts === '8,10,12,14,15', dataChk);
+  ok('第 1 关只出小兵', dataChk.p1GruntOnly === true, dataChk);
+  ok('第 2 关混入疾行者、没有铁甲兵', dataChk.r2 > 0 && dataChk.b2 === 0, dataChk);
+  ok('第 3 关同时混入疾行者和铁甲兵', dataChk.r3 > 0 && dataChk.b3 > 0, dataChk);
+  ok('疾行者配置了 leap（不被阻挡）', dataChk.leap === true, dataChk);
+  ok('波次计划长度 = 本波敌人总数', dataChk.lenOk === true, dataChk);
+
+  const defChk = await ev(`(() => {
+    const a = window.__squadApi;
+    const old = a.SAVE.attrs[0].def;
+    a.SAVE.attrs[0].def = 10;
+    const v = a.defMul(0);
+    a.SAVE.attrs[0].def = old;
+    return v;
+  })()`);
+  ok('防御 10 点 = 20% 减伤（旧版封顶 15% 已修）', Math.abs(defChk - 0.2) < 1e-9, { defChk });
+
+  const starChk = await ev(`(() => {
+    const a = window.__squadApi;
+    const old = JSON.parse(JSON.stringify(a.SAVE.attrs));
+    a.SAVE.attrs.forEach((x) => { x.dmg = 0; x.hp = 0; x.def = 0; });
+    const s0 = a.maxStarOf(0);
+    a.SAVE.attrs[0].dmg = 2; const s2 = a.maxStarOf(0);
+    a.SAVE.attrs[0].hp = 1; const s3 = a.maxStarOf(0);
+    a.SAVE.attrs[0].def = 1; const s4 = a.maxStarOf(0);
+    a.SAVE.attrs[0].hp = 3; a.SAVE.attrs[0].def = 2; const s7 = a.maxStarOf(0);
+    a.SAVE.attrs = old;
+    return { s0, s2, s3, s4, s7, back: a.maxStarOf(0) };
+  })()`);
+  ok('0 点只能合 2 星；2/4/6 点解锁 3/4/5 星', starChk.s0 === 2 && starChk.s2 === 3 && starChk.s3 === 3 && starChk.s4 === 4 && starChk.s7 === 5 && starChk.back === 2, starChk);
+
+  const enemyChk = await ev(`(() => {
+    const s = window.__squad, a = window.__squadApi;
+    const saved = { enemies: s.enemies.slice(), phase: s.phase, left: s.spawnLeft };
+    s.enemies = []; s.phase = 'battle'; s.spawnLeft = 0;
+    a.spawnEnemy(null, 'grunt');
+    a.spawnEnemy(null, 'runner');
+    a.spawnEnemy(null, 'brute');
+    const [g, r, b] = s.enemies;
+    const out = {
+      types: s.enemies.map((e) => e.type).join(','),
+      runnerLeap: r.leap === true,
+      bruteHp: b.maxHp / g.maxHp,
+      bruteArmor: b.armor > g.armor,
+      bruteXp: b.xp,
+      inBand: g.y >= a.GRID.y + 2 * a.CELL - 1 && g.y <= a.GRID.y + 5 * a.CELL + 1,
+    };
+    s.enemies = saved.enemies; s.phase = saved.phase; s.spawnLeft = saved.left;
+    return out;
+  })()`);
+  ok('spawnEnemy 按类型生成（小兵/疾行者/铁甲兵）', enemyChk.types === 'grunt,runner,brute', enemyChk);
+  ok('铁甲兵更厚、更硬、经验 ×2', enemyChk.bruteHp > 1.9 && enemyChk.bruteArmor === true && enemyChk.bruteXp === 2, enemyChk);
+  ok('敌人只走中间 3 行 lanes（开局 3×3 能挡住）', enemyChk.inBand === true, enemyChk);
+
+  const leapChk = await ev(`(() => {
+    const s = window.__squad, a = window.__squadApi;
+    const saved = { stage: s.stage, wave: s.wave, slots: s.slots.slice(), enemies: s.enemies.slice(), phase: s.phase, left: s.spawnLeft };
+    s.stage = 1; s.wave = 3; s.phase = 'prep'; s.slots.fill(null); s.enemies = []; s.spawnLeft = 0;
+    const u = a.makeUnit(0, 1);
+    a.occupy(18, u);
+    s.phase = 'battle';
+    a.spawnEnemy(null, 'grunt');
+    a.spawnEnemy(null, 'runner');
+    const [g, r] = s.enemies;
+    const rect = a.unitRect(u);
+    const cy = rect.y + rect.h / 2;
+    g.x = r.x = rect.x + rect.w + g.r - 6;
+    g.y = r.y = cy;
+    r.speed = 5;
+    g.hp = g.maxHp = r.hp = r.maxHp = 99999;
+    const r0 = r.x;
+    for (let i = 0; i < 20; i++) a.step(0.05);
+    const out = {
+      gruntBlocked: !!g.atkTarget,
+      runnerBlocked: !!r.atkTarget,
+      runnerMoved: r0 - r.x,
+      unitHurt: u.hp < u.maxHp,
+    };
+    s.slots.fill(null); s.enemies = []; s.spawnLeft = 0; s.phase = 'prep';
+    s.stage = saved.stage; s.wave = saved.wave; s.slots = saved.slots;
+    s.enemies = saved.enemies; s.phase = saved.phase; s.spawnLeft = saved.left;
+    return out;
+  })()`);
+  ok('疾行者不被单位阻挡继续前进，小兵停下啃人', leapChk.gruntBlocked === true && leapChk.runnerBlocked === false && leapChk.runnerMoved > 1 && leapChk.unitHurt === true, leapChk);
+
+  const tideChk = await ev(`(() => {
+    const s = window.__squad, a = window.__squadApi;
+    const saved = {
+      phase: s.phase, tide: s.tide, enemies: s.enemies.slice(), left: s.spawnLeft,
+      level: s.level, xp: s.xp, pending: s.pendingLevels, choices: s.choices,
+      floats: s.floats.length, bits: s.bits.length, rings: s.rings.length,
+    };
+    s.phase = 'battle'; s.enemies = []; s.spawnLeft = 0; s.tide = 0;
+    s.level = a.TUNE.levelCap; s.xp = 0; s.pendingLevels = 0; s.choices = null;  // 别触发升级弹窗
+    // 击杀充能
+    a.spawnEnemy(null, 'grunt');
+    const dummy = s.enemies[0];
+    dummy.hp = dummy.maxHp = 99999;
+    a.killEnemy(dummy);
+    const chargeGain = s.tide;
+    // 没满不能放
+    s.enemies = []; s.spawnLeft = 0; s.tide = 0;
+    a.spawnEnemy(null, 'grunt');
+    const t = s.enemies[0];
+    t.hp = t.maxHp = 99999; t.x = 500; t.y = 480;
+    const notReady = a.useTide();
+    // 满了：全屏伤害 + 减速 + 清零
+    s.tide = a.tideMax();
+    const hp0 = t.hp;
+    const fired = a.useTide();
+    const out = {
+      chargeGain, notReady, fired, tideAfter: s.tide,
+      dmg: hp0 - t.hp, slow: t.slowT > 0, max: a.tideMax(),
+    };
+    s.phase = saved.phase; s.tide = saved.tide; s.enemies = saved.enemies; s.spawnLeft = saved.left;
+    s.level = saved.level; s.xp = saved.xp; s.pendingLevels = saved.pending; s.choices = saved.choices;
+    s.floats.length = saved.floats; s.bits.length = saved.bits; s.rings.length = saved.rings;
+    return out;
+  })()`);
+  ok('击杀给潮汐炮充能', tideChk.chargeGain > 0, tideChk);
+  ok('潮汐炮没满不能放', tideChk.notReady === false, tideChk);
+  ok('潮汐炮满能量释放：伤害 + 减速 + 清零', tideChk.fired === true && tideChk.dmg > 10 && tideChk.slow === true && tideChk.tideAfter === 0, tideChk);
+
+  const bossChk = await ev(`(() => {
+    const s = window.__squad, a = window.__squadApi;
+    const saved = { stage: s.stage, wave: s.wave };
+    s.stage = 3; s.wave = 7; s.phase = 'prep';
+    s.slots.fill(null);
+    a.occupy(18, a.makeUnit(0, 1));
+    a.startBattle();
+    const out = {
+      bossKind: s.bossKind,
+      planRunner: s.spawnPlan.includes('runner'),
+      planBrute: s.spawnPlan.includes('brute'),
+      leftOk: s.spawnLeft === s.spawnPlan.length + 1,
+    };
+    s.stage = saved.stage; s.wave = saved.wave;
+    a.restart();
+    return out;
+  })()`);
+  ok('第 3 关第 7 波 BOSS 是疾影刺客，且这一波计划含特殊怪', bossChk.bossKind === 'assassin' && bossChk.planRunner && bossChk.planBrute && bossChk.leftOk, bossChk);
+
+  // 点战场右下的潮汐炮按钮（真实鼠标点击）
+  const tidePos = await ev(`(() => {
+    const r = document.getElementById('game').getBoundingClientRect();
+    const a = window.__squadApi;
+    return { x: r.left + a.TIDE_BTN.x * r.width / a.STAGE.W, y: r.top + a.TIDE_BTN.y * r.height / a.STAGE.H };
+  })()`);
+  await ev(`(() => {
+    const s = window.__squad, a = window.__squadApi;
+    s.phase = 'battle'; s.tide = a.tideMax(); s.enemies = []; s.spawnLeft = 0;
+    a.spawnEnemy(null, 'grunt');
+    const e = s.enemies[0];
+    e.hp = e.maxHp = 999999; e.speed = 0; e.x = 500; e.y = 480;
+    window.__tideProbe = e;
+    return true;
+  })()`);
+  await click(tidePos);
+  const tideClick = await ev(`(() => {
+    const s = window.__squad;
+    const e = window.__tideProbe;
+    const out = { tide: s.tide, dmg: e ? e.maxHp - e.hp : 0, slow: e ? e.slowT : 0 };
+    window.__squadApi.restart();
+    return out;
+  })()`);
+  ok('点潮汐炮按钮释放（鼠标）', tideClick.tide === 0 && tideClick.dmg > 10 && tideClick.slow > 0, tideClick);
 
   proc.kill();
 }

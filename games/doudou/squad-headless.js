@@ -33,6 +33,8 @@ const TUNE = arg('tune', null);
 const SEED = Number(arg('seed', 1));
 const VERBOSE = process.argv.includes('--verbose');
 const FRESH = process.argv.includes('--fresh');   // 每局都从零开始（模拟新玩家第一周目）
+const NO_TIDE = process.argv.includes('--no-tide'); // 关闭潮汐炮（对照自动技能的影响）
+const ONLY_STAGE = Math.max(0, Number(arg('stage', 0)) || 0); // 只打到第 N 关（调早期关/第一关用）
 const DT = 1 / 60;
 
 function resetSave() {
@@ -156,14 +158,25 @@ function pickSlot(g, u, api) {
     const s = g.slots[i];
     if (s && s.kind === u.kind && s.star === u.star && s.star < api.maxStarOf(s.kind)) return s.cell;
   }
-  // 2. 找第一个放得下 w×h 的锚点
+  // 2. 选位置：优先放前排（靠右的列，挡得早/打得远），并优先覆盖还没站人的行
+  //    （模拟会看 lanes 摆人的玩家；旧版是行优先乱塞，3 个单位全堆同一行）
+  let best = -1, bestScore = -1e9;
   for (let r = 0; r <= rows - u.h; r++) {
     for (let c = 0; c <= cols - u.w; c++) {
       const cell = r * cols + c;
-      if (api.canPlace(cell, u.w, u.h)) return cell;
+      if (!api.canPlace(cell, u.w, u.h)) continue;
+      let occupiedRows = 0;
+      for (let dy = 0; dy < u.h; dy++) {
+        const rr = r + dy;
+        for (let cc = 0; cc < cols; cc++) {
+          if (g.slots[rr * cols + cc]) { occupiedRows++; break; }
+        }
+      }
+      const score = -occupiedRows * 100 + c * 4 - Math.abs(r + (u.h - 1) / 2 - (rows - 1) / 2) * 0.5;
+      if (score > bestScore) { bestScore = score; best = cell; }
     }
   }
-  return -1;
+  return best;
 }
 
 function useBench(g, api) {
@@ -244,19 +257,23 @@ function aiPrepare(g, api, policy) {
 function spendPoints(g, api) {
   const cap = api.attrCap();
   const seen = [...new Set(g.slots.filter(Boolean).map((u) => u.kind))];
-  const order = [...seen];
-  for (let i = 0; i < api.KINDS.length; i++) if (!order.includes(i)) order.push(i);
+  const order = seen.length ? seen : [0];
+  // 先轮流给上场的兵种点攻/血（顺手把星级门槛解锁了，别把点全砸在第一个兵种上），再点技能
+  let guard = 0;
+  while (api.SAVE.pts >= 1 && guard++ < 200) {
+    let spent = false;
+    for (const k of order) {
+      if (api.SAVE.pts < 1) break;
+      if (api.totalPointsOf(k) >= cap) continue;
+      const a = api.attrsOf(k);
+      if (a.dmg < 10 && api.spendAttr(k, 'dmg')) { spent = true; continue; }
+      if (a.hp < 10 && api.spendAttr(k, 'hp')) { spent = true; }
+    }
+    if (!spent) break;
+  }
   for (const k of order) {
-    let guard = 0;
-    while (guard++ < 40 && api.totalPointsOf(k) < cap && api.SAVE.pts >= 1) {
-      if (!api.spendAttr(k, 'dmg')) break;
-    }
-    guard = 0;
-    while (guard++ < 40 && api.totalPointsOf(k) < cap && api.SAVE.pts >= 1) {
-      if (!api.spendAttr(k, 'hp')) break;
-    }
-    guard = 0;
-    while (guard++ < 10 && api.skillCount(k) < 4 && api.SAVE.pts >= api.SKILL_COST[api.skillCount(k)]) {
+    let g2 = 0;
+    while (g2++ < 10 && api.skillCount(k) < 4 && api.SAVE.pts >= api.SKILL_COST[api.skillCount(k)]) {
       if (!api.spendSkill(k)) break;
     }
   }
@@ -277,14 +294,25 @@ function playOne(seed, policy) {
   let prevPhase = g.phase;
   let stuck = false;
   let lostStage = 0;
+  let lostWave = 0;
+  let leakKind = '';
+  let tidesUsed = 0;
+  let liveSum = 0, liveFrames = 0, maxLive = 0;
+  let deadTracked = 0, deadNear = 0;
+  const seenDead = new Set();
 
   for (let guard = 0; guard < 800000; guard++) {
     if (t > MAXT) { stuck = true; break; }
-    if (g.phase === 'over') { lostStage = g.stage; break; }
+    if (g.phase === 'over') {
+      lostStage = g.stage; lostWave = g.wave;
+      const lk = g.enemies.find((e) => e.dead && e.x <= api.BASE_X + 30);
+      if (lk) leakKind = lk.boss ? 'boss:' + lk.boss : (lk.type || 'grunt');
+      break;
+    }
     if (g.phase === 'win') {
       clearedStages.push(g.stage);
       spendPoints(g, api);                          // 通关后先把强化点花掉，再进下一关
-      if (g.stage >= api.TUNE.stages) break;       // 第一世界 5 关全通
+      if (g.stage >= api.TUNE.stages || (ONLY_STAGE && g.stage >= ONLY_STAGE)) break;
       api.nextStage();                              // 进下一关，继续打
       prevPhase = 'prep';
       continue;
@@ -310,6 +338,30 @@ function playOne(seed, policy) {
     if (!cb) break;
     t += DT;
     cb(t * 1000);
+    // 潮汐炮：模拟会用主动技能的玩家——BOSS 在场就放；非 BOSS 波等敌人成堆（≥12）再放；
+    // BOSS 还没出场的波次先攒着，别在压轴前浪费。--no-tide 可关掉做对照
+    if (!NO_TIDE && g.phase === 'battle' && api.tideReady()) {
+      const live = g.enemies.filter((e) => !e.dead);
+      const bossWave = !!api.bossForWave(g.wave, g.stage);
+      const bossAlive = live.some((e) => e.boss);
+      const crowded = !bossWave && live.length >= 12;
+      if ((bossAlive || crowded) && api.useTide()) tidesUsed++;
+    }
+    // 压迫感/射程指标：平均与最高同屏敌人数；死在阵线前（x<=360，格区右缘 296 附近）的占比
+    {
+      let live = 0;
+      for (const e of g.enemies) {
+        if (e.dead) {
+          if (!seenDead.has(e)) {
+            seenDead.add(e);
+            deadTracked++;
+            if (e.x <= 360) deadNear++;
+          }
+        } else live++;
+      }
+      liveSum += live; liveFrames++;
+      if (live > maxLive) maxLive = live;
+    }
 
     if (prevPhase === 'battle' && g.phase !== 'battle') {
       waveSecs.push({ wave: curWave, sec: t - waveStart });
@@ -319,9 +371,11 @@ function playOne(seed, policy) {
 
   const units = [...new Set(g.slots.filter(Boolean))];
   return {
-    win: clearedStages.length >= api.TUNE.stages,
+    win: clearedStages.length >= (ONLY_STAGE || api.TUNE.stages),
     stagesCleared: clearedStages.length,
     lostStage,
+    lostWave,
+    leakKind,
     stage: g.stage,
     stuck,
     wave: g.wave,
@@ -332,6 +386,10 @@ function playOne(seed, policy) {
     stars: units.length ? Math.max(...units.map((u) => u.star)) : 0,
     avgStar: units.length ? units.reduce((a, u) => a + u.star, 0) / units.length : 0,
     waveSecs,
+    tides: tidesUsed,
+    avgLive: liveFrames ? liveSum / liveFrames : 0,
+    maxLive,
+    reachPct: deadTracked ? deadNear / deadTracked : 0,
     time: t,
   };
 }
@@ -346,8 +404,8 @@ for (let i = 0; i < RUNS; i++) {
   if (VERBOSE) {
     console.log(
       `#${i + 1} ${r.win ? 'WIN ' : r.stuck ? 'STUCK' : 'LOSE'} ` +
-      `stages=${r.stagesCleared}/5 lostAt=${r.lostStage || '-'} t=${r.time.toFixed(0)}s ` +
-      `units=${r.units} maxStar=${r.stars} merges=${r.merges} deaths=${r.deaths}`
+      `stages=${r.stagesCleared}/5 lostAt=${r.lostStage || '-'}${r.lostStage ? '/w' + r.lostWave : ''} t=${r.time.toFixed(0)}s ` +
+      `units=${r.units} maxStar=${r.stars} merges=${r.merges} deaths=${r.deaths} tides=${r.tides}${r.leakKind ? ' leak=' + r.leakKind : ''}`
     );
   }
 }
@@ -363,6 +421,10 @@ const avgStar = mean(results.map((r) => r.stars));
 const avgMerges = mean(results.map((r) => r.merges));
 const avgDeaths = mean(results.map((r) => r.deaths));
 const avgUnits = mean(results.map((r) => r.units));
+const avgTides = mean(results.map((r) => r.tides));
+const avgLive = mean(results.map((r) => r.avgLive));
+const avgMaxLive = mean(results.map((r) => r.maxLive));
+const avgReach = mean(results.map((r) => r.reachPct));
 
 // 每波的耗时：把所有局里同一波的耗时收集起来
 const byWave = new Map();
@@ -374,9 +436,10 @@ for (const r of results) {
 }
 
 console.log('');
-console.log(`runs=${RUNS}  policy=${POLICY}  seed=${SEED}${TUNE ? '  tune=' + TUNE : ''}`);
+console.log(`runs=${RUNS}  policy=${POLICY}  seed=${SEED}${TUNE ? '  tune=' + TUNE : ''}${ONLY_STAGE ? '  onlyStage=' + ONLY_STAGE : ''}${NO_TIDE ? '  no-tide' : ''}`);
 console.log(`主线全通 ${wins} (${pct(wins)})   中途失败 ${losses} (${pct(losses)})   卡住 ${stuck}`);
-console.log(`平均通关关卡 ${avgStages.toFixed(1)} / 5   平均最高星 ${avgStar.toFixed(1)}   平均合成 ${avgMerges.toFixed(1)} 次   平均阵亡 ${avgDeaths.toFixed(1)} 人   平均场上 ${avgUnits.toFixed(1)} 人`);
+console.log(`平均通关关卡 ${avgStages.toFixed(1)} / 5   平均最高星 ${avgStar.toFixed(1)}   平均合成 ${avgMerges.toFixed(1)} 次   平均阵亡 ${avgDeaths.toFixed(1)} 人   平均场上 ${avgUnits.toFixed(1)} 人   平均潮汐炮 ${avgTides.toFixed(1)} 次`);
+console.log(`同屏敌人 平均 ${avgLive.toFixed(1)} / 峰值 ${avgMaxLive.toFixed(1)}   死在阵线前(≤360px) ${(avgReach * 100).toFixed(0)}%`);
 const clearedN = SAVE_STATE.cleared.filter(Boolean).length;
 const attrList = SAVE_STATE.attrs.map((a, i) => `${i}:${a.dmg}/${a.hp}/${a.def}`);
 console.log(`兵种加点(攻/血/防) ${attrList.join(' ')}   剩 ${SAVE_STATE.pts} 点   已通关 ${clearedN}/5   结算 ${SAVE_STATE.stats.runs} 次`);
@@ -384,11 +447,20 @@ console.log(`兵种加点(攻/血/防) ${attrList.join(' ')}   剩 ${SAVE_STATE.
 const loseAt = new Map();
 for (const r of results) {
   if (r.win || r.stuck) continue;
-  loseAt.set(r.lostStage, (loseAt.get(r.lostStage) || 0) + 1);
+  const k = r.lostStage + '/w' + r.lostWave;
+  loseAt.set(k, (loseAt.get(k) || 0) + 1);
 }
 if (loseAt.size) {
-  const dist = [...loseAt.entries()].sort((a, b) => a[0] - b[0]).map(([w, n]) => `第${w}关×${n}`).join('  ');
+  const dist = [...loseAt.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([w, n]) => `${w}×${n}`).join('  ');
   console.log(`失败分布：${dist}`);
+}
+const leakAt = new Map();
+for (const r of results) {
+  if (r.win || r.stuck || !r.leakKind) continue;
+  leakAt.set(r.leakKind, (leakAt.get(r.leakKind) || 0) + 1);
+}
+if (leakAt.size) {
+  console.log('漏怪来源：' + [...leakAt.entries()].sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k}×${n}`).join('  '));
 }
 console.log('');
 console.log('每波耗时（均值 / 中位 / 样本）：');

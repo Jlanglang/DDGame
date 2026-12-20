@@ -1,9 +1,9 @@
 # stickyfeet · 黏脚小岛 · 锚点表
-> 2026-12-14 重制（v2）；2026-12-20 氛围扩图 + 细节轮 + 自由岛/昼夜/有机地形重写。改这个游戏先读这一份。源码共约 5300 行（不含 vendor）。旧「黏脚走路原型」归档在 games/stickyfeet-old/（也在 git 历史里）。
+> 2026-12-14 重制（v2）；2026-12-20 氛围扩图 + 细节轮 + 自由岛/昼夜/有机地形重写；2026-12-21 P1 自由岛收集闭环/落点预览/镜头遮挡/夜间/小互动。改这个游戏先读这一份。旧「黏脚走路原型」归档在 games/stickyfeet-old/（也在 git 历史里）。
 
 ## 一句话（什么游戏）
 3D 小岛：小探险家的脚会黏地，三档黏度（轻快 / 黏脚 / 超黏）决定走得快慢和蓄力跳远近。
-- **自由岛**（默认入口「随便逛逛」）：不赶任务、无计时——砍树、跳岛、捡 6 颗海星、在栈桥看海（慢镜头）、摇摇木马；**300 秒走完一轮昼夜**（白天→黄昏→星夜→清晨），夜里提灯/篝火/萤火虫亮起来。
+- **自由岛**（默认入口「随便逛逛」）：不赶任务、无计时——左上「小岛小事」6 件清单（砍树/跳岛/看海/摇木马/找猫/烤火）+ 6 颗海星（集齐放烟花、点亮小岛）；看海慢镜头、摇木马、摸猫（会跟着走）、烤火、踩蘑菇/晃路牌；**300 秒走完一轮昼夜**，夜里提灯/篝火/萤火虫/月光带/火星亮起来。
 - **3 个小关卡**（可选）：拿斧子 → 砍树 → 回营地建成；木头需求 4/6/8，关 3 建灯塔；每关 3 颗海星；存最好成绩与解锁进度。
 
 能玩：双击 `index.html`（本地 UMD three、贴图全 CanvasTexture / Shader 程序生成、无外部请求，需 WebGL）。音效、海浪、轻尤克里里 BGM 都是 WebAudio 程序生成，可静音。
@@ -11,24 +11,24 @@
 ## 文件分工
 | 文件 | 行数 | 管什么 |
 |---|---|---|
-| `index.html` | 875 | 页面骨架 + 全部 CSS + HUD/选关/结算/暂停 DOM；自由岛按钮 `#freeRoamBtn`；`.free-mode` 隐藏任务卡/计时；`.cinema-mode` 看海收起操作 HUD；手机横屏 HUD 重排 + 左下摇杆 `#joy`；脚本带 `?v=9` |
+| `index.html` | 953 | 页面骨架 + 全部 CSS + HUD/选关/结算/暂停 DOM；自由岛按钮 `#freeRoamBtn` + 小岛小事清单 `#freeCard`；`.free-mode` 隐藏任务卡/计时；`.cinema-mode` 看海收起操作 HUD；手机横屏 HUD 重排 + 左下摇杆 `#joy`；脚本带 `?v=10` |
 | `src/config.js` | 371 | 不依赖 THREE 的纯数据：`PRESETS`、`JUMP`、`SWING`、`CHAR_SCALE`、`LEVELS`（3 关）、`SF.FREE`（自由岛：4 岛/10 树/6 星，worldLimit 26）、`SF.TOD_KEYS`+`SF.timePalette(tod)`（昼夜调色板：太阳/月亮、光色光强、雾、天空三段色、水色、云色、night）、地形查询、跳跃预测、`defaultSave` |
-| `src/audio.js` | 419 | `SF.Audio`：程序化 SFX（`swing` 风声/`chop` 随机音高/`squeak` 木马/`step` 等）+ 海浪底噪 `startHiss` + 涌浪 `startSurf` + 鸟叫 + 尤克里里 BGM（`UKE`/`scheduleMusic`/`startMusic`）；`setMuted` 控 master |
+| `src/audio.js` | 431 | `SF.Audio`：程序化 SFX（`swing` 风声/`chop` 随机音高/`squeak` 木马/`boing` 蘑菇/`meow` 猫/`creak` 路牌/`step` 等）+ 海浪底噪 `startHiss` + 涌浪 `startSurf` + 鸟叫 + 尤克里里 BGM；`setMuted` 控 master |
 | `src/character.js` | 723 | `SF.createCharacter`：探险家造型、软绳腿（按 `CHAR_SCALE` 缩）、蓄力环、拿斧子、三拍挥砍（起手→劈下→收势）+ `swingFx` 拖尾 + 围巾飘 |
-| `src/world.js` | 1934 | `SF.createWorld`：有机岸线岛屿（`edgeR` + 自制 disc/strip/wall）、沙滩/湿沙/高台、天空穹顶 shader（渐变+日月+星）、水面 shader（浅水/岸线泡沫/焦散/月光波光/夜晚压暗）、云与低云、海鸥、树/灌木（平滑球团）、营地、提灯、猫、篝火、篝火/窗台花箱小屋、灯塔、木栈道+小船+`pierSeat`、摇摇马+`rockHorse`、路牌、踏脚石、蘑菇、海星、贝壳、蝴蝶、萤火虫、风摆、粒子池、木头掉落、`setPalette` |
-| `src/game.js` | 1918 | 玩法与流程：状态机、输入（键盘/画布/摇杆 `bindJoystick`→`inputAxis`、按住砍 `actHold`）、镜头（跟拍/结算/看海慢镜头 `updateCinemaCamera`）、`applyEnvironment(pal)` 把调色板套到 hemi/sun/fog/world、蓄力跳、任务、挥砍命中帧、自由岛互动（`updateFreeInteract`/`doInteract`/`enterCinema`/`exitCinema`）、UI、存档、`window.__sticky` |
-| `docs/设计.md` | — | 设计一页纸 + 第 8/9/10 节（氛围/细节/自由岛与昼夜）+ 第 11 节自由挥砍 + 第 12 节手机横屏/摇杆 |
+| `src/world.js` | 2169 | `SF.createWorld`：有机岸线岛屿、天空/水面 shader（新增月光带）、营地和猫/篝火/路牌/摇摇马/栈桥、猫跟随 `petCat`、篝火火星 `embers`+`pokeCampfire`、烟花 `burstFirework`、踩蘑菇弹跳、路牌晃、萤火虫跟随+`setLitBoost`；`update()` 返回装饰事件 `events`（`mushroom`/`sign`）；`setPalette` |
+| `src/game.js` | 2193 | 玩法与流程：状态机、输入（键盘/画布/摇杆 `bindJoystick`→`inputAxis`、按住砍 `actHold`）、镜头 `updateCamera`（含地形/树冠遮挡自动收近）、`predictLanding`/`landPreview` 落点预览、小岛小事 `freeTasks`/`markFreeTask`/`updateFreeCardUI`、6 星庆祝 `startFreeStarCelebration`、自由岛互动（栈桥/木马/猫/篝火）、UI、存档、`window.__sticky` |
+| `docs/设计.md` | — | 设计一页纸 + 第 8/9/10 节（氛围/细节/自由岛与昼夜）+ 第 11 节自由挥砍 + 第 12 节手机横屏/摇杆 + 第 13 节 P1 自由岛收集/落点/镜头/夜间/小互动 |
 | `test-logic.mjs` | — | 59 项纯逻辑（vm 跑 config.js） |
-| `test-browser.mjs` | — | 67 项无头浏览器实测：三关通关/跳跃/落水/存档/手机竖屏布局 + 自由岛进入/自由挥砍（空挥+劈树）/看海（收起 HUD）/摇木马 + 手机横屏布局/摇杆走路/按住连劈 |
+| `test-browser.mjs` | — | 84 项无头浏览器实测：三关通关/跳跃/落水/存档/手机竖屏及自由岛清单布局 + 自由岛自由挥砍/看海/摇木马/小岛小事 6 项/6 星庆祝/落点预览/镜头遮挡/蘑菇路牌 + 手机横屏布局/摇杆/按住连劈/看海点屏起身 |
 | `thumbnail.png` | 900×563 | 首页卡片缩略图 |
 
 ## 状态与主循环
 - `state.phase`：`menu`（选关，自由岛同款下午小岛慢绕）→ `playing` →（关卡才有 `won_pending`→`won`）；`state.paused` 暂停。`state.levelId` 可为 1/2/3 或 `'free'`；`state.tod` 昼夜时刻（关卡固定 0.22，自由岛从 0.24 起每帧 +dt/300 循环）。
-- 每帧 `frame()`：`updatePlaying` → `world.update(dt, time, state)` → `char.update` → 镜头（`updateCinemaCamera` / `updateWinCamera` / `updateCamera`）→ `pulseChargeUI`/`refreshHint`/`updateHUD` → 自由岛 tod 递增 → `applyEnvironment(SF.timePalette(state.tod))` → render。`updateMenu` 里固定 0.22 调色板。
+- 每帧 `frame()`：`updatePlaying` → `world.update(dt, time, state)`（返回 `events`：`mushroom`→`boing`、`sign`→`creak`）→ `char.update` → 镜头（`updateCinemaCamera` / `updateWinCamera` / `updateCamera`）→ `pulseChargeUI`/`refreshHint`/`updateHUD`/`updateLandPreview` → 自由岛 tod 递增 → `applyEnvironment(SF.timePalette(state.tod))` → render。`updateMenu` 里固定 0.22 调色板。
 - 玩家运动：`updatePlaying` 里地面 `tryGroundMove` 按 `terrainHeight` 判水/台阶滑动；空中重力 16、水平 `AIR_SPEED×(0.45+0.55×蓄力)`；落水 `splash` 扣 2 秒回 `lastSafe`。`state.cinema` 为真时 updatePlaying 早退（只走时间/互动提示），镜头走 `updateCinemaCamera`，点屏幕/点提示条/按 E/摇杆/移动键都通过 `doInteract()`→`exitCinema()`；进入时 body 加 `.cinema-mode` 收起操作 HUD。
 - 任务（仅关卡）：`pressAct`/`pressBuild` → `state.job` → `updateJob` 直线走近。
 - 挥砍：`startSwing(tree, free)`（只起手+swing 风声 + 随机姿态 `swingStyle/swingVar`）→ `updatePlaying` 里过了 `SWING.HIT_AT` 调 `resolveChopHit`；`chopT` 归零后若 `swingQueued` 自动接 `freeSwing()`，否则 job 砍树由 `updateJob` 接下一斧。**自由挥砍**：`pressAct`（E / 砍 按钮）持斧时原地 `freeSwing()`，不走路不建 job；2.2m 内可走到的树自动转身，命中帧 `findTreeInFront(2.3, dot≥0.2)` 找到才劈；空挥就是空挥（只有风声）。
-- 跳跃：`startCharge` → `endCharge`；`vy=(4.2+2.8×蓄力)×preset.jumpPow`。
+- 跳跃：`startCharge` → `endCharge`；`vy=(4.2+2.8×蓄力)×preset.jumpPow`。蓄力时 `predictLanding()` 按同一套物理（方向读 `inputAxis()`，没输入沿角色朝向）预测落点，`landPreview` 圆环显示在落点（落水变红）；`charge` 满/起跳/暂停/换关会收起。
 
 ## 想改什么 → 去哪
 | 想改 | 去哪 |
@@ -45,14 +45,19 @@
 | 手机横屏布局/摇杆 | `index.html`「手机横屏」media query（`(orientation: landscape) and (max-height: 560px) and (hover: none) and (pointer: coarse)`，含 640px 以下再压缩）；`#joy`/`#joyKnob` + `game.js` `bindJoystick`/`inputAxis`/`resetJoy`；摇杆相对镜头方向走路（同 `camDirFromKeys`），只认第一根 pointer |
 | 按住【砍】连劈 | `game.js` `actHold`：`actBtn` pointerdown 记 id + `on = held==='axe'`，`updatePlaying` 里 `actHold.on && !charging && chopT<=0` 自动 `freeSwing()`；松手/失焦/暂停/换关 `resetActHold()`。只对按住时已持斧生效（按住【拿】不会到斧子后自动砍） |
 | 看海收起 HUD | `index.html` `.cinema-mode` CSS（隐藏/禁用 `#stickyBar`/`#actions`/`#joy`/`#topRight`，只留 `#hintBar`）；`game.js` `enterCinema`/`exitCinema`/`startLevel`/`backToMenu`/`teleport` 同步 `body.classList.toggle('cinema-mode')`；`handleTap` 在 cinema 时直接 `doInteract()` 起身 |
-| 自由岛互动 | `game.js:1135` `updateFreeInteract`（栈桥入口 = pierSeat - dir*3.0 起 1.9m；木马 1.9m）、`1167` `enterCinema`/`1199` `exitCinema`/`1209` `updateCinemaCamera`；木马摇晃在 `world.js` `rockHorse` + update 里的 `horseRock` |
+| 自由岛互动 | `game.js` `updateFreeInteract`（都按最近 1.9m 选：栈桥入口 = pierSeat - dir*3.0、木马、猫 `world.catPos`、篝火 `world.campfirePos`）、`doInteract`（木马→`rockHorse`+记清单；猫→`petCat`+`meow`；火→`pokeCampfire`+记清单）、`enterCinema`/`exitCinema`/`updateCinemaCamera` |
+| 小岛小事清单 / 6 星庆祝 | `index.html` `#freeCard`（6 个 `.fc-item[data-task]`，竖屏/横屏/桌面都有各自布局）；`game.js` `FREE_TASK_LABELS`/`updateFreeCardUI`/`resetFreeTasks`/`markFreeTask`/`startFreeStarCelebration`；触发：砍倒树 `resolveChopHit`、看海 `enterCinema`、木马/猫/火 `doInteract`、靠近猫 <2.1m、落地岛索引变化（`islandIndexOf` vs `state.lastIsland`）、星星收满；`world.setLitBoost(1)`+烟花 |
+| 蓄力落点预览 | `game.js` `predictLanding()`（几何/物理与 `updatePlaying` 空中段一致，含 worldLimit 和落水判断）、`updateLandPreview()`；场景 `landPreview` 组（`landRing`+`landDot`）；`getState().preview`；`cancelCharge`/`endCharge`/`splash`/`startLevel`/`teleport` 要收起 |
+| 镜头遮挡 | `game.js` `updateCamera`：`camReady=false` 时 `camTarget` 直接贴 `lookAt`（不滑）；从目标到期望镜头沿 0.22m 步进，遇地形 `heightAt+0.18 > 线高` 或活树树冠圆柱（半径 0.9、高 0.45~2.65）就收近到遮挡前（最小 0.12 倍）；`getState().camActual` |
+| 夜间氛围 | `world.js` 水面 shader 新增 `moonBand`（月光带，用 `uSunDir`/`uSunCol`/`uNight`）；篝火火星池 `embers` + `spawnEmber`（`campfireBoost` 烤火时更旺）；夜空烟花池 `fireworks`/`burstFirework`（48 颗 4 色）；10 只以后萤火虫 `follow` 绕玩家转；`litBoost` 同步提灯/篝火/萤火虫 |
+| 小互动 | `world.js`：`mushrooms` 靠近 0.44m 弹跳 + `burstSparkle` + 事件 `mushroom`；`signGroup` 靠近 0.72m 晃 + 事件 `sign`；`petCat` 让猫跟随（2.3m/s、地形台阶差 >0.6 不跟）；`pokeCampfire` 加旺+火星；事件由 `frame()` 播 `boing`/`creak`，`getState().decor` 计数 |
 | 天空/光照/雾 | `game.js:1503` `applyEnvironment`（hemi/sun/fog 颜色与位置→world.setPalette）；`world.js:179` 天空穹顶 shader（`skyUniforms`：三段色/太阳/月亮/星星）；`world.js:1873` `setPalette` |
 | 水面 | `world.js:255` `waterUniforms` + `waterMat`（顶点波 waveH / 解析法线 / `shoreD` 有机岸线浅水 / 焦散 / 岸线泡沫线与浪线 / 波光 / `uNight` 夜晚压暗）；`shoreD` 与 `edgeR`（386）同一套角向正弦，改岸线两边一起改 |
 | 有机岸线/岛体 | `world.js:386` `edgeR`（角向 ±a 起伏，r15→最多 ±0.4）；`makeDiscGeo`/`makeStripGeo`/`makeWallGeo`；碰撞仍是圆 r（视觉起伏 ≤ 0.4，地标都离边够远） |
-| 装饰摆设 | `world.js` 装饰区（`reserved`/`scatter`）：木栈道+小船+`pierSeat`（1081）、贝壳、海星、歪路牌、摇摇马、猫（1214）、篝火（1278）、踏脚石、蘑菇、蝴蝶、萤火虫（1522）。都不进 `pickList`/`groundMeshes` |
-| 音效/海浪/BGM | `audio.js` `SFX`（74 起，含 `swing`/`squeak`/`chop`）；涌浪 `startSurf`（188 附近）；BGM `UKE`（260 起）/`scheduleMusic`/`startMusic`（接 master，静音一起关） |
+| 装饰摆设 | `world.js` 装饰区：木栈道+小船+`pierSeat`、贝壳、海星、歪路牌（`signGroup`/`signPos`，可晃）、摇摇马、猫（`catPos`，可摸会跟）、篝火（`campfirePos`，可烤）、踏脚石、蘑菇（`mushrooms`，可踩）、蝴蝶、萤火虫（后 6 只跟玩家）。都不进 `pickList`/`groundMeshes`；`mushroomSpots`/`decorCounts` 供测试 |
+| 音效/海浪/BGM | `audio.js` `SFX`（含 `swing`/`squeak`/`chop`/`boing`/`meow`/`creak`）；涌浪 `startSurf`；BGM `UKE`/`scheduleMusic`/`startMusic`（接 master，静音一起关） |
 | 建房子/灯塔 | `world.js` `makeHouse`（窗台花箱/石阶/门把手）、`makeLighthouse`、`build`；`game.js` `placeBuilding` |
-| 结算/提示/UI | `game.js` `showWin`/`refreshHint`（自由岛有自己的提示分支+`can-interact` 可点）/`updateHUD`（自由岛只刷星数）；`index.html` `.free-mode` CSS |
+| 结算/提示/UI | `game.js` `showWin`/`refreshHint`（自由岛有自己的提示分支+`can-interact` 可点）/`updateHUD`（自由岛只刷星数）/`updateFreeCardUI`；`index.html` `.free-mode` CSS + `#freeCard` |
 | 自由挥砍 | `game.js` `pressAct`（持斧时 `job=null` → `freeSwing()`）、`freeSwing()`、`nearestTreeInReach`、`findTreeInFront`、`resolveChopHit` 里 `state.chopFree` 分支；`character.js` 的 `style === 1` 斜抡姿态；`getState().swinging` 给测试用 |
 | 存档结构 | `config.js` `SF.defaultSave` + `game.js` `loadSave`/`writeSave`（localStorage key `stickyfeet.v2.save`） |
 
@@ -70,19 +75,19 @@
 
 ## 测试
 - `node games/stickyfeet/test-logic.mjs` — 59/0。
-- `node games/stickyfeet/test-browser.mjs` — 67/0（需 playwright-core + Chrome，找不到会 SKIP）：三关通关/跳沟高台远岛/落水存档/手机竖屏布局 + 自由岛进入/隐藏任务卡/三档开放/栈桥看海进入与 HUD 收起/点提示条起身/摇木马/回选关 + 手机横屏 844×390 布局/摇杆走路/自由岛横屏/按住连劈/点屏幕起身。桌面 page 在 5b 后关闭，省得两个 WebGL 页面抢软件渲染 CPU 导致后面超时。
-调试口 `window.__sticky` 新增：`interact`（触发当前互动）、`freeSpots()`（pier/horse 坐标）、`setTod(t)`；`getState()` 带 `free/cinema/interact/tod/cam/joy`。
+- `node games/stickyfeet/test-browser.mjs` — 84/0（需 playwright-core + Chrome，找不到会 SKIP）：三关通关/跳沟高台远岛/落水存档/手机竖屏布局 + 自由岛进入/隐藏任务卡/三档开放/栈桥看海进入与 HUD 收起（含 freeCard）/点提示条起身/摇木马/回选关 + 5c 小岛小事清单/6 星庆祝/落点预览/猫跟随/蘑菇路牌/镜头遮挡恢复 + 手机竖屏自由岛清单不压提示条 + 手机横屏 844×390 布局/摇杆/自由岛横屏/按住连劈/点屏幕起身。桌面 page 在 5b 后关闭，省得两个 WebGL 页面抢软件渲染 CPU 导致后面超时。
+调试口 `window.__sticky` 新增：`interact`（触发当前互动）、`freeSpots()`（pier/horse/cat/fire/mushrooms/sign）、`setTod(t)`；`getState()` 带 `free/cinema/interact/tod/cam/joy/preview/freeTasks/freeStarDone/camActual/decor`。
 
 ## 雷区
-- `index.html` 里 5 个脚本都带 `?v=9`，改完要 bump。
+- `index.html` 里 5 个脚本都带 `?v=10`，改完要 bump。
 - 手机横屏样式只对触屏横屏生效（media query 带 `(hover: none) and (pointer: coarse)`，不要删）；横屏 HUD/摇杆位置改完跑 `test-browser.mjs` 第 6/7 节的重叠与 44px 检查。横屏触屏的默认镜头距离不能只看 `innerWidth < 760`（横屏宽度 > 760，会误判桌面）。
-- `cinema-mode` 类在 `enterCinema` 加、`exitCinema`/`startLevel`/`backToMenu`/`teleport` 去；`actHold` 在 `startLevel`/`backToMenu`/`openMenu`/blur 都要 `resetActHold()`，别留吸住的连劈。
+- `cinema-mode` 类在 `enterCinema` 加、`exitCinema`/`startLevel`/`backToMenu`/`teleport` 去（同时收起 `#freeCard`）；`actHold` 在 `startLevel`/`backToMenu`/`openMenu`/blur 都要 `resetActHold()`，别留吸住的连劈。
 - **自由挥砍**：`pressAct` 持斧时不再建 chop job/自动走过去；`freeSwing` 命中帧按当前位置/朝向判定（防止隔水砍：`canWalkStraight` 必须为真），别改回「按一下自动找远处的树」。`state.chopFree/swingQueued/swingStyle/swingVar` 在 startLevel/teleport/splash/pressDrop/enterCinema 都要清。测试的 `chopTree` 已改成连按 `pressAct` 接力（0.44s 一刀），别改回只按一次。
 - 自由岛 `state.levelId='free'`，`level.id` 是字符串 `'free'`：`world.js` 里种子/海鸥半径/踏脚石相位用 `seedBase = level.free ? 31 : level.id`，蝴蝶数量单独判断——**别再直接拿 `level.id` 算数**（会 NaN）。`level.id === 1/2/3` 的分支不受影响。
 - 水面/天空 shader 是 ShaderMaterial：颜色 uniform 用 `Color.setRGB(r,g,b, THREE.SRGBColorSpace)` 送线性色；结尾必须保留 `#include <tonemapping_fragment>` + `#include <colorspace_fragment>`（现在 NoToneMapping，改色调映射时一起看）。
 - 天空穹顶（半径 240，相机 far 300）取代 `scene.background`；`scene.background = null`。天空颜色只在 `setPalette` 更新，关卡里每帧也走 `applyEnvironment(0.22)`。
 - 有机岸线只改**视觉**（gr/沙/湿沙/侧壁用 `edgeR(θ)`），碰撞仍是圆 `d.r`；水面 `shoreD` 用同一套公式（半径传 d.r 不是 d.r+0.72）。改 `edgeR` 系数要同步 GLSL 的 `shoreD`。
-- 自由岛看海（cinema）：`state.cinema` 为真时 updatePlaying 早退，键盘/移动/提示条都通过 `doInteract()` 退出；`startCharge/pressAct/pressDrop` 都带 `state.cinema` 守卫；`pressBuild` 在 `lv.free` 直接 return（自由岛不盖房、不写存档）。
+- 自由岛看海（cinema）：`state.cinema` 为真时 updatePlaying 早退，点屏幕/键盘/移动/提示条/摇杆都通过 `doInteract()` 退出；`startCharge/pressAct/pressDrop` 都带 `state.cinema` 守卫；`pressBuild` 在 `lv.free` 直接 return（自由岛不盖房、不写存档）。
 - 自由岛互动点：栈桥互动判断在「入口」（`pierSeat - dir*3.0`），因为桥尽头在海里（碰撞是水）；`enterCinema` 才把角色放到桥尽头并重置 feet/相机。
 - 挥砍伤害在 `resolveChopHit` 里结算，别在 `strike` 直接 damageTree；`state.chopT/chopDur/chopTree/chopHit` 在 startLevel/teleport/splash/pressDrop 都要清；姿态依赖 `charState.chop`（0~1，-1 没砍），`idleCharState` 带 `chop:-1`。
 - `src/config.js` 不依赖 THREE；关卡门槛和 `PRESETS`/`JUMP` 绑定，动一边跑 `test-logic.mjs`。
@@ -92,4 +97,5 @@
 - 换关先 `world.dispose()`；斧子挂手上要先摘。
 - 装饰/猫/篝火/蝴蝶等纯装饰不要进 `pickList`/`groundMeshes`；散布用 `reserved` 避让。
 - 扩关卡地形保持沟宽 1.75 / 2.30；测试写死的是相对坐标。
-- 手机 HUD：自由模式 `.free-mode #hintBar` 在 66px（没有任务卡）；关卡里 hintBar top 192px 躲任务卡，改 quest 高度要看 test-browser 重叠检查。
+- 手机 HUD：自由模式竖屏 `#freeCard` 在左上（168 宽，两列 6 项），`.free-mode #hintBar` 挪到 112px 躲清单；关卡里 hintBar top 192px 躲任务卡；横屏 `#freeCard` 和 `#questCard` 共用位置几何（190/158 宽）、hintBar 仍夹在中间。改卡片/提示条高度要看 test-browser 第 6/7 节重叠检查。
+- P1 雷区：`world.update()` 现在返回 `events` 数组，**别把它当无返回值**；`predictLanding` 与 `updatePlaying` 空中段物理必须同步改；`resetFreeTasks()` 在 `startLevel` 里调（会清 `freeTasks/freeStarDone/celebrate/lastIsland` 和 `world.setLitBoost(0)`）；`markFreeTask` 只在 `state.level.free` 生效；`test-browser` 5c 跳高台用满蓄力（`charge>=0.95`）否则在台阶边缘数值会差一点。

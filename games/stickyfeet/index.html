@@ -488,10 +488,58 @@
     .free-mode #timer { display: none !important; }
     .free-mode #hintBar.can-interact { pointer-events: auto; cursor: pointer; }
 
+    /* 自由岛：小岛小事清单 */
+    #freeCard {
+      display: none;
+      position: absolute;
+      top: max(12px, env(safe-area-inset-top));
+      left: max(12px, env(safe-area-inset-left));
+      width: 210px;
+      padding: 9px 11px;
+      border-radius: 18px;
+      background: var(--card);
+      box-shadow: var(--shadow);
+      backdrop-filter: blur(6px);
+      pointer-events: none;
+    }
+    .free-mode #freeCard { display: block; }
+    .fc-head { display: flex; align-items: baseline; gap: 6px; }
+    .fc-kicker { font-size: 10px; font-weight: 800; letter-spacing: .1em; color: var(--coral); }
+    #fcTitle { font-size: 14px; font-weight: 900; color: var(--ink); }
+    #fcDone { margin-left: auto; font-size: 11px; font-weight: 800; color: var(--teal); font-variant-numeric: tabular-nums; }
+    #freeTaskList { margin-top: 6px; display: grid; grid-template-columns: 1fr 1fr; gap: 4px 8px; }
+    .fc-item {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 12px;
+      font-weight: 700;
+      line-height: 1.25;
+      color: var(--ink-soft);
+      white-space: nowrap;
+    }
+    .fc-item::before {
+      content: "";
+      width: 12px;
+      height: 12px;
+      box-sizing: border-box;
+      border-radius: 50%;
+      border: 1.5px solid rgba(111, 93, 79, 0.45);
+      flex: none;
+      text-align: center;
+      font-size: 9px;
+      line-height: 9px;
+      font-weight: 900;
+      color: #fff;
+    }
+    .fc-item.done { color: var(--teal); }
+    .fc-item.done::before { content: "✓"; background: var(--teal); border-color: var(--teal); }
+    #freeCard.all-done { box-shadow: 0 0 0 2px rgba(63, 154, 158, 0.35), var(--shadow); }
+
     /* 看海慢镜头：收起操作 HUD，只留提示条；点屏幕 / 提示条起身 */
-    #stickyBar, #actions, #joy, #topRight { transition: opacity .25s ease; }
+    #stickyBar, #actions, #joy, #topRight, #freeCard { transition: opacity .25s ease; }
     .cinema-mode #stickyBar, .cinema-mode #actions, .cinema-mode #joy { opacity: 0; pointer-events: none; }
-    .cinema-mode #topRight { opacity: 0; }
+    .cinema-mode #topRight, .cinema-mode #freeCard { opacity: 0; }
     .cinema-mode #topRight .pill, .cinema-mode #topRight .round { pointer-events: none; }
 
     .panel {
@@ -607,18 +655,31 @@
       .lv-go { grid-area: go; margin-top: 0; justify-self: end; padding: 6px 12px; font-size: 12px; }
       .help-line { margin-top: 12px; font-size: 12px; padding: 8px 12px; }
       .free-roam-btn { margin-top: 12px; min-height: 48px; font-size: 14px; padding: 8px 12px; }
-      .free-mode #hintBar { top: max(66px, calc(env(safe-area-inset-top) + 62px)); }
+      #freeCard { width: 168px; padding: 8px 9px; border-radius: 16px; }
+      #fcTitle { font-size: 13px; }
+      .fc-kicker { font-size: 9px; }
+      #freeTaskList { gap: 3px 6px; margin-top: 5px; }
+      .fc-item { font-size: 11px; }
+      .free-mode #hintBar { top: max(112px, calc(env(safe-area-inset-top) + 108px)); }
       .overlay { padding: 14px; }
     }
     /* ---------- 手机横屏 ---------- */
     @media (orientation: landscape) and (max-height: 560px) and (hover: none) and (pointer: coarse) {
-      #questCard {
+      #questCard, #freeCard {
         top: max(8px, env(safe-area-inset-top));
         left: max(8px, env(safe-area-inset-left));
         width: 190px;
         padding: 7px 9px;
         border-radius: 14px;
       }
+      #freeCard { padding: 6px 8px; }
+      .fc-head { gap: 5px; }
+      .fc-kicker { font-size: 9px; }
+      #fcTitle { font-size: 12px; }
+      #fcDone { font-size: 10px; }
+      #freeTaskList { margin-top: 4px; gap: 2px 6px; }
+      .fc-item { font-size: 11px; gap: 3px; }
+      .fc-item::before { width: 10px; height: 10px; font-size: 8px; line-height: 8px; }
       #questName { font-size: 13px; }
       #questStep { font-size: 10px; line-height: 1.3; margin: 2px 0 5px; min-height: 0; }
       .wood-row { font-size: 11px; gap: 5px; }
@@ -721,7 +782,8 @@
       .controls-help { display: none; }
     }
     @media (orientation: landscape) and (max-height: 560px) and (max-width: 640px) and (hover: none) and (pointer: coarse) {
-      #questCard { left: max(6px, env(safe-area-inset-left)); width: 158px; padding: 6px 8px; }
+      #questCard, #freeCard { left: max(6px, env(safe-area-inset-left)); width: 158px; padding: 6px 8px; }
+      .fc-item { font-size: 10px; }
       #hintBar {
         left: calc(172px + env(safe-area-inset-left));
         right: calc(222px + env(safe-area-inset-right));
@@ -747,6 +809,22 @@
       </div>
       <div id="woodBar"><div id="woodFill"></div></div>
       <button type="button" id="buildBtn" disabled>建房子</button>
+    </div>
+
+    <div id="freeCard">
+      <div class="fc-head">
+        <span class="fc-kicker">自由岛</span>
+        <b id="fcTitle">小岛小事</b>
+        <span id="fcDone">0/6</span>
+      </div>
+      <div id="freeTaskList">
+        <span class="fc-item" data-task="chop">砍树</span>
+        <span class="fc-item" data-task="island">跳岛</span>
+        <span class="fc-item" data-task="sea">看海</span>
+        <span class="fc-item" data-task="horse">摇木马</span>
+        <span class="fc-item" data-task="cat">找猫</span>
+        <span class="fc-item" data-task="fire">烤火</span>
+      </div>
     </div>
 
     <div id="topRight">
@@ -866,10 +944,10 @@
 
   <!-- three.js r160.1 MIT -->
   <script src="vendor/three.min.js"></script>
-  <script src="src/config.js?v=9"></script>
-  <script src="src/audio.js?v=9"></script>
-  <script src="src/character.js?v=9"></script>
-  <script src="src/world.js?v=9"></script>
-  <script src="src/game.js?v=9"></script>
+  <script src="src/config.js?v=10"></script>
+  <script src="src/audio.js?v=10"></script>
+  <script src="src/character.js?v=10"></script>
+  <script src="src/world.js?v=10"></script>
+  <script src="src/game.js?v=10"></script>
 </body>
 </html>

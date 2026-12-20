@@ -64,6 +64,18 @@
   scene.add(tapRing);
   var tapRingLife = 0;
 
+  // 蓄力跳落点预览
+  var landPreview = new THREE.Group();
+  var landRingMat = new THREE.MeshBasicMaterial({ color: 0xfff2a8, transparent: true, opacity: 0.92, depthWrite: false, side: THREE.DoubleSide });
+  var landDotMat = new THREE.MeshBasicMaterial({ color: 0xfff2a8, transparent: true, opacity: 0.38, depthWrite: false });
+  var landRing = new THREE.Mesh(new THREE.RingGeometry(0.2, 0.32, 28), landRingMat);
+  landRing.rotation.x = -Math.PI / 2;
+  var landDot = new THREE.Mesh(new THREE.CircleGeometry(0.1, 18), landDotMat);
+  landDot.rotation.x = -Math.PI / 2;
+  landPreview.add(landRing, landDot);
+  landPreview.visible = false;
+  scene.add(landPreview);
+
   // ---------- 存档 ----------
   function loadSave() {
     var base = SF.defaultSave();
@@ -145,8 +157,157 @@
     winDelay: 0,
     result: null,
     cinema: null,
-    interact: null
+    interact: null,
+    freeTasks: { chop: false, island: false, sea: false, horse: false, cat: false, fire: false },
+    freeStarDone: false,
+    celebrate: 0,
+    celebrateSpawn: 0,
+    lastIsland: -1,
+    landing: null
   };
+
+  var FREE_TASK_LABELS = { chop: '砍树', island: '跳岛', sea: '看海', horse: '摇木马', cat: '找猫', fire: '烤火' };
+
+  function updateFreeCardUI() {
+    var card = $('freeCard');
+    if (!card) return;
+    var items = card.querySelectorAll('.fc-item');
+    var done = 0;
+    for (var i = 0; i < items.length; i++) {
+      var key = items[i].getAttribute('data-task');
+      var on = !!(state.freeTasks && state.freeTasks[key]);
+      items[i].classList.toggle('done', on);
+      if (on) done++;
+    }
+    var total = items.length || 6;
+    var dn = $('fcDone');
+    if (dn) dn.textContent = done + '/' + total;
+    var title = $('fcTitle');
+    if (title) title.textContent = done >= total ? '全做完啦' : '小岛小事';
+    card.classList.toggle('all-done', done >= total);
+  }
+
+  function resetFreeTasks() {
+    state.freeTasks = { chop: false, island: false, sea: false, horse: false, cat: false, fire: false };
+    state.freeStarDone = false;
+    state.celebrate = 0;
+    state.celebrateSpawn = 0;
+    state.lastIsland = -1;
+    if (state.world && state.world.setLitBoost) state.world.setLitBoost(0);
+    updateFreeCardUI();
+  }
+
+  function markFreeTask(key) {
+    if (!state.level || !state.level.free) return;
+    if (!state.freeTasks || state.freeTasks[key] === undefined) return;
+    if (state.freeTasks[key]) return;
+    state.freeTasks[key] = true;
+    updateFreeCardUI();
+    var done = 0, total = 0;
+    for (var k in state.freeTasks) {
+      total++;
+      if (state.freeTasks[k]) done++;
+    }
+    SF.Audio.sfx('pickup');
+    floater('✓ ' + (FREE_TASK_LABELS[key] || key), state.pos.x, state.feetY + 1.35, state.pos.z, 'star');
+    if (done >= total) {
+      toast('小岛上的小事都做完啦！');
+      state.celebrate = Math.max(state.celebrate, 1.6);
+      state.celebrateSpawn = 0.35;
+      if (state.world) state.world.burstSparkle(state.pos.x, state.feetY + 1.2, state.pos.z, 10);
+    }
+  }
+
+  function startFreeStarCelebration() {
+    state.freeStarDone = true;
+    state.celebrate = Math.max(state.celebrate, 3.2);
+    state.celebrateSpawn = 0.05;
+    if (state.world && state.world.setLitBoost) state.world.setLitBoost(1);
+    SF.Audio.sfx('win');
+    toast('6 颗星全找到啦！小岛亮起来了');
+  }
+
+  function islandIndexOf(x, z) {
+    var lv = state.level;
+    if (!lv || !lv.terrain) return -1;
+    var best = -1, bestY = -999;
+    for (var i = 0; i < lv.terrain.length; i++) {
+      var d = lv.terrain[i];
+      var dx = x - d.x, dz = z - d.z;
+      if (dx * dx + dz * dz <= d.r * d.r && d.y > bestY) {
+        best = i;
+        bestY = d.y;
+      }
+    }
+    return best;
+  }
+
+  function predictLanding() {
+    if (!state.level || !state.world) return null;
+    var lv = state.level;
+    var J = SF.JUMP;
+    var p = state.preset;
+    var c = clamp(state.charge, 0, 1);
+    var dir = inputAxis();
+    var lx, lz, mag;
+    if (dir.on) {
+      var w = camDirFromKeys(dir);
+      lx = w.x;
+      lz = w.z;
+      mag = dir.mag;
+    } else {
+      lx = Math.sin(state.yaw);
+      lz = Math.cos(state.yaw);
+      mag = 1;
+    }
+    var x = state.pos.x, z = state.pos.z, y = Math.max(0, state.feetY);
+    var vy = (J.BASE + J.GAIN * c) * p.jumpPow;
+    var hs = J.AIR_SPEED * (J.START_SPEED + J.SPEED_SPAN * c) * mag;
+    var dt = 1 / 120;
+    var t = 0;
+    while (t < 4) {
+      t += dt;
+      vy -= J.GRAVITY * dt;
+      y += vy * dt;
+      var nx = x + lx * hs * dt;
+      var nz = z + lz * hs * dt;
+      var rad = Math.hypot(nx, nz);
+      if (rad > lv.worldLimit) {
+        nx *= lv.worldLimit / rad;
+        nz *= lv.worldLimit / rad;
+      }
+      var nh = state.world.heightAt(nx, nz);
+      if (!(nh > y + 0.05)) {
+        x = nx;
+        z = nz;
+      }
+      var h = state.world.heightAt(x, z);
+      if (vy <= 0 && h >= 0 && y <= h) return { x: x, z: z, y: h, water: false };
+      if (h < 0 && y <= SF.WATER_SURFACE) return { x: x, z: z, y: SF.WATER_SURFACE, water: true };
+    }
+    return { x: x, z: z, y: y, water: false };
+  }
+
+  function updateLandPreview() {
+    var show = state.phase === 'playing' && state.charging && !state.paused && !state.cinema && state.world && state.level;
+    if (!show) {
+      state.landing = null;
+      if (landPreview.visible) landPreview.visible = false;
+      return;
+    }
+    var res = predictLanding();
+    state.landing = res;
+    if (!res) {
+      landPreview.visible = false;
+      return;
+    }
+    landPreview.visible = true;
+    landPreview.position.set(res.x, res.y + 0.07, res.z);
+    var col = res.water ? 0xff8b7a : 0xfff2a8;
+    landRingMat.color.setHex(col);
+    landDotMat.color.setHex(col);
+    landPreview.scale.setScalar(1 + 0.08 * Math.sin(state.time * 10));
+  }
 
   var heightAtCurrent = function (x, z) {
     return state.world ? state.world.heightAt(x, z) : SF.WATER;
@@ -264,6 +425,9 @@
     state.cinema = null;
     document.body.classList.remove('cinema-mode');
     state.interact = null;
+    state.landing = null;
+    landPreview.visible = false;
+    resetFreeTasks();
     state.reachedPlateau = false;
     state.reachedFar = false;
     state.hintText = '';
@@ -277,6 +441,7 @@
     state.feetY = fy;
     state.floorY = fy;
     state.yaw = sp.face;
+    state.lastIsland = islandIndexOf(sp.x, sp.z);
     state.lastSafe = { x: sp.x, z: sp.z, y: fy };
     state.cam.yaw = sp.face;
     state.cam.pitch = 0.46;
@@ -313,6 +478,8 @@
     closeMenu();
     state.cinema = null;
     state.interact = null;
+    state.landing = null;
+    landPreview.visible = false;
     resetJoy();
     resetActHold();
     document.body.classList.remove('cinema-mode');
@@ -942,6 +1109,8 @@
     if (!state.charging) return;
     state.charging = false;
     state.charge = 0;
+    state.landing = null;
+    landPreview.visible = false;
     SF.Audio.chargeEnd();
   }
 
@@ -950,6 +1119,8 @@
     var c = clamp(state.charge, 0, 1);
     state.charging = false;
     state.charge = 0;
+    state.landing = null;
+    landPreview.visible = false;
     SF.Audio.chargeEnd();
     if (state.phase !== 'playing' || state.paused || state.dying > 0 || !state.grounded) return;
     var J = SF.JUMP;
@@ -1084,6 +1255,7 @@
     state.world.burstDust(tree.x, tree.groundY + 0.1, tree.z, 3);
     if (result === 'fall') {
       SF.Audio.sfx('treefall');
+      markFreeTask('chop');
       if (state.job && state.job.tree === tree) {
         state.job = null;
         state.hasGoal = false;
@@ -1264,6 +1436,8 @@
     state.dying = 0.55;
     state.charging = false;
     state.charge = 0;
+    state.landing = null;
+    landPreview.visible = false;
     state.chopT = 0;
     state.chopTree = null;
     state.chopHit = false;
@@ -1313,6 +1487,16 @@
       var dh = Math.hypot(state.pos.x - h.x, state.pos.z - h.z);
       if (dh < bestD) { bestD = dh; best = { type: 'horse', hint: '摇一摇木马 · 按 E 或点这里' }; }
     }
+    var cp = state.world.catPos;
+    if (cp && !(state.world.isCatFollowing && state.world.isCatFollowing())) {
+      var dc = Math.hypot(state.pos.x - cp.x, state.pos.z - cp.z);
+      if (dc < bestD) { bestD = dc; best = { type: 'cat', hint: '摸摸小猫 · 按 E 或点这里' }; }
+    }
+    var fp = state.world.campfirePos;
+    if (fp) {
+      var df = Math.hypot(state.pos.x - fp.x, state.pos.z - fp.z);
+      if (df < bestD) { bestD = df; best = { type: 'fire', hint: '烤烤火 · 按 E 或点这里' }; }
+    }
     state.interact = best;
   }
 
@@ -1326,6 +1510,17 @@
       state.world.rockHorse();
       SF.Audio.sfx('squeak');
       floater('嘎吱嘎吱～', state.pos.x, state.feetY + 1.0, state.pos.z);
+      markFreeTask('horse');
+    } else if (it.type === 'cat') {
+      state.world.petCat();
+      SF.Audio.sfx('meow');
+      floater('喵～', state.pos.x, state.feetY + 1.0, state.pos.z);
+      markFreeTask('cat');
+    } else if (it.type === 'fire') {
+      state.world.pokeCampfire();
+      SF.Audio.sfx('ui');
+      floater('暖烘烘～', state.pos.x, state.feetY + 1.0, state.pos.z);
+      markFreeTask('fire');
     }
   }
 
@@ -1336,6 +1531,8 @@
     state.hasGoal = false;
     state.charging = false;
     state.charge = 0;
+    state.landing = null;
+    landPreview.visible = false;
     SF.Audio.chargeEnd();
     state.chopT = 0;
     state.chopTree = null;
@@ -1343,6 +1540,7 @@
     state.chopFree = false;
     state.swingQueued = false;
     state.cinema = { t: 0, seat: p };
+    markFreeTask('sea');
     document.body.classList.add('cinema-mode');
     state.pos.set(p.x, 0, p.z);
     state.prevX = p.x;
@@ -1427,6 +1625,20 @@
       if (joy.on) doInteract();
       return;
     }
+    // 自由岛庆祝烟花（集齐星星 / 做完小事）
+    if (state.celebrate > 0) {
+      state.celebrate -= dt;
+      state.celebrateSpawn -= dt;
+      if (state.celebrateSpawn <= 0 && state.world) {
+        state.celebrateSpawn = 0.26;
+        var ca = Math.random() * Math.PI * 2;
+        var cr = 2.2 + Math.random() * 4.2;
+        var cfx = state.pos.x + Math.cos(ca) * cr;
+        var cfz = state.pos.z + Math.sin(ca) * cr;
+        var cfy = state.feetY + 3.0 + Math.random() * 2.4;
+        state.world.burstFirework(cfx, cfy, cfz);
+      }
+    }
 
     var axis = inputAxis();
     if (axis.on) {
@@ -1493,6 +1705,7 @@
         var mz = state.pos.z - state.prevZ;
         var md = Math.hypot(mx, mz);
         if (md > 0.0008) state.yaw = dampAngle(state.yaw, Math.atan2(mx, mz), 10, dt);
+        state.lastIsland = islandIndexOf(state.pos.x, state.pos.z);
       } else {
         // 刚走出边缘，开始下落
         state.vy = 0;
@@ -1533,6 +1746,9 @@
         state.floorY = hNow;
         state.grounded = true;
         state.vy = 0;
+        var landIdx = islandIndexOf(state.pos.x, state.pos.z);
+        if (lv.free && state.lastIsland >= 0 && landIdx >= 0 && landIdx !== state.lastIsland) markFreeTask('island');
+        state.lastIsland = landIdx;
         state.land = 1.35;
         state.char.landOn(hNow);
         state.world.burstDust(state.pos.x, hNow, state.pos.z, 8);
@@ -1568,8 +1784,13 @@
       Math.hypot(state.pos.x - lv.terrain[1].x, state.pos.z - lv.terrain[1].z) < lv.terrain[1].r) state.reachedFar = true;
 
     // 自由岛互动点
-    if (lv.free) updateFreeInteract();
-    else state.interact = null;
+    if (lv.free) {
+      updateFreeInteract();
+      if (state.world.catPos && state.freeTasks && !state.freeTasks.cat &&
+        Math.hypot(state.pos.x - state.world.catPos.x, state.pos.z - state.world.catPos.z) < 2.1) {
+        markFreeTask('cat');
+      }
+    } else state.interact = null;
 
     // 收集
     var picked = state.world.updateLogs(dt, state.pos.x, state.pos.z, state.feetY, true);
@@ -1583,6 +1804,7 @@
       state.stars += got.length;
       SF.Audio.sfx('star');
       floater('★ +' + got.length, state.pos.x, state.feetY + 1.5, state.pos.z, 'star');
+      if (lv.free && state.stars >= lv.stars.length && !state.freeStarDone) startFreeStarCelebration();
     }
 
     state.world.setCampReady(!lv.free && state.wood >= lv.need && !state.built);
@@ -1698,7 +1920,8 @@
   function updateCamera(dt) {
     var lookY = state.feetY + 0.66;
     lookAt.set(state.pos.x, lookY, state.pos.z);
-    camTarget.lerp(lookAt, 1 - Math.exp(-10 * dt));
+    if (!state.camReady) camTarget.copy(lookAt);
+    else camTarget.lerp(lookAt, 1 - Math.exp(-10 * dt));
     var horiz = Math.cos(state.cam.pitch) * state.cam.dist;
     camDesired.set(
       camTarget.x + Math.sin(state.cam.yaw) * horiz,
@@ -1707,9 +1930,42 @@
     );
     var minY = (state.level ? state.feetY + 0.25 : 0.35);
     if (camDesired.y < minY) camDesired.y = minY;
+    // 镜头遮挡：角色与镜头之间隔着高台/山崖/树冠时，把镜头收近到遮挡物之前
+    if (state.world && state.level) {
+      var ox = camTarget.x, oy = camTarget.y, oz = camTarget.z;
+      var odx = camDesired.x - ox, ody = camDesired.y - oy, odz = camDesired.z - oz;
+      var full = Math.hypot(odx, ody, odz);
+      if (full > 0.01) {
+        var oSteps = Math.ceil(full / 0.22);
+        var hitT = 1;
+        for (var oi = 2; oi <= oSteps; oi++) {
+          var ot = oi / oSteps;
+          var opx = ox + odx * ot;
+          var opy = oy + ody * ot;
+          var opz = oz + odz * ot;
+          var blocked = false;
+          var oh = state.world.heightAt(opx, opz);
+          if (oh > -0.5 && oh + 0.18 > opy) blocked = true;
+          if (!blocked) {
+            var otrees = state.world.trees;
+            for (var oti = 0; oti < otrees.length; oti++) {
+              var otr = otrees[oti];
+              if (!otr.alive) continue;
+              if (opy < otr.groundY + 0.45 || opy > otr.groundY + 2.65) continue;
+              var otdx = opx - otr.x, otdz = opz - otr.z;
+              if (otdx * otdx + otdz * otdz < 0.9 * 0.9) { blocked = true; break; }
+            }
+          }
+          if (blocked) {
+            hitT = Math.max(0.12, (oi - 1.4) / oSteps);
+            break;
+          }
+        }
+        if (hitT < 1) camDesired.set(ox + odx * hitT, oy + ody * hitT, oz + odz * hitT);
+      }
+    }
     if (!state.camReady) {
       camera.position.copy(camDesired);
-      camTarget.copy(lookAt);
       state.camReady = true;
     } else {
       camera.position.lerp(camDesired, 1 - Math.exp(-10 * dt));
@@ -1762,7 +2018,13 @@
       requestAnimationFrame(frame);
       return;
     }
-    state.world.update(dt, state.time + state.menuTime, state);
+    var worldEvents = state.world.update(dt, state.time + state.menuTime, state);
+    if (worldEvents && worldEvents.length && state.phase === 'playing') {
+      for (var wei = 0; wei < worldEvents.length; wei++) {
+        if (worldEvents[wei] === 'mushroom') SF.Audio.sfx('boing');
+        else if (worldEvents[wei] === 'sign') SF.Audio.sfx('creak');
+      }
+    }
 
     // 角色
     var charState = {
@@ -1796,6 +2058,7 @@
     pulseChargeUI();
     refreshHint(false);
     updateHUD();
+    updateLandPreview();
 
     // 点地圈
     if (tapRingLife > 0) {
@@ -1831,6 +2094,7 @@
     bindCanvas();
     bindJoystick();
     syncMenuMuteText();
+    updateFreeCardUI();
     buildMenuWorld();
     state.phase = 'menu';
     renderStartOverlay();
@@ -1861,6 +2125,7 @@
       state.grounded = true; state.vy = 0;
       state.job = null; state.hasGoal = false;
       state.charging = false; state.charge = 0;
+      state.landing = null; landPreview.visible = false;
       state.chopT = 0; state.chopTree = null; state.chopHit = false;
       state.chopFree = false; state.swingQueued = false;
       state.cinema = null; state.interact = null;
@@ -1869,6 +2134,7 @@
       state.char.setVisible(true);
       state.char.reset(state.pos, h, state.yaw);
       state.lastSafe = { x: x, z: z, y: h };
+      state.lastIsland = islandIndexOf(x, z);
       state.camReady = false;
       return true;
     },
@@ -1895,6 +2161,11 @@
         tod: state.tod,
         cam: { yaw: state.cam.yaw, pitch: state.cam.pitch, dist: state.cam.dist },
         joy: { on: joy.on, x: joy.x, y: joy.y },
+        preview: state.landing ? { x: state.landing.x, z: state.landing.z, y: state.landing.y, water: state.landing.water } : null,
+        freeTasks: Object.assign({}, state.freeTasks),
+        freeStarDone: state.freeStarDone,
+        camActual: Math.round(camera.position.distanceTo(camTarget) * 100) / 100,
+        decor: state.world && state.world.decorCounts ? { mushroom: state.world.decorCounts.mushroom, sign: state.world.decorCounts.sign } : null,
         terrain: state.world && state.level ? SF.terrainHeight(state.level, state.pos.x, state.pos.z) : -999,
         unlocked: state.save.unlocked
       };
@@ -1902,7 +2173,14 @@
     getSave: function () { return JSON.parse(JSON.stringify(state.save)); },
     freeSpots: function () {
       if (!state.world) return null;
-      return { pier: state.world.pierSeat || null, horse: state.world.horsePos || null };
+      return {
+        pier: state.world.pierSeat || null,
+        horse: state.world.horsePos || null,
+        cat: state.world.catPos || null,
+        fire: state.world.campfirePos || null,
+        mushrooms: state.world.mushroomSpots ? state.world.mushroomSpots() : [],
+        sign: state.world.signPos || null
+      };
     },
     terrainHeight: function (x, z) { return state.world ? state.world.heightAt(x, z) : -999; },
     worldToScreen: function (x, y, z) {

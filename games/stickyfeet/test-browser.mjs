@@ -355,7 +355,8 @@ check('看海镜头进入', cinemaOn);
 const cinemaHudHidden = await waitFor(() => page.evaluate(() =>
   document.body.classList.contains('cinema-mode') &&
   getComputedStyle(document.getElementById('actions')).opacity === '0' &&
-  getComputedStyle(document.getElementById('stickyBar')).opacity === '0'), 2500, '看海收起操作 HUD');
+  getComputedStyle(document.getElementById('stickyBar')).opacity === '0' &&
+  getComputedStyle(document.getElementById('freeCard')).opacity === '0'), 2500, '看海收起操作 HUD');
 check('看海时收起操作 HUD', cinemaHudHidden);
 await page.locator('#hintBar').click();
 const cinemaOff = await waitFor(async () => (await getState()).cinema === false, 4000, '起身');
@@ -370,6 +371,113 @@ check('摇木马后仍正常游玩', (await getState()).phase === 'playing');
 await api('backToMenu');
 await sleep(300);
 check('自由岛返回选关界面', await page.locator('#overlayStart').isVisible());
+
+console.log('\n== 5c. 自由岛 P1：小岛小事 / 星星 / 落点 / 镜头 ==');
+await api('startLevel', 'free');
+await waitFor(async () => (await getState()).phase === 'playing' && (await getState()).free, 5000, '重进自由岛');
+const p1s = await getState();
+check('自由岛显示小岛小事清单', await page.locator('#freeCard').isVisible() && p1s.freeTasks && Object.keys(p1s.freeTasks).length === 6, JSON.stringify(p1s.freeTasks));
+// 蓄力跳落点预览 + 跳岛
+await api('setPreset', 1);
+await api('teleport', 7.4, 0.55);
+await api('setCamera', 0, 0.46, 8.2);
+await api('setYaw', Math.PI);
+await sleep(200);
+await api('startCharge');
+const previewOk = await waitFor(async () => {
+  const s = await getState();
+  return s.charge >= 0.95 && !!s.preview && s.preview.water === false && s.preview.y >= 1.4;
+}, 4000, '蓄力落点预览高台');
+const prevState = await getState();
+check('蓄力时出现落点预览圈', previewOk, prevState.preview ? JSON.stringify(prevState.preview) : 'null');
+await api('endCharge');
+const jumpedIsland = await waitFor(async () => {
+  const s = await getState();
+  return s.grounded && s.floorY >= 1.4 && s.freeTasks.island === true;
+}, 5000, '跳到高台并记跳岛');
+check('跳上高台 + 清单记跳岛', jumpedIsland, 'floorY=' + (await getState()).floorY);
+check('起跳后落点预览收起', (await getState()).preview === null);
+await sleep(200);
+// 看海
+const spots1 = await page.evaluate(() => window.__sticky.freeSpots());
+await api('teleport', spots1.pier.x - spots1.pier.dirx * 3, spots1.pier.z - spots1.pier.dirz * 3);
+await waitFor(async () => (await getState()).interact === 'pier', 4000, '栈桥互动');
+await api('interact');
+await waitFor(async () => (await getState()).cinema === true, 4000, '看海');
+await sleep(150);
+check('看海记清单', (await getState()).freeTasks.sea === true);
+await api('interact');
+await waitFor(async () => (await getState()).cinema === false, 3000, '起身');
+// 木马 / 猫 / 火
+await api('teleport', spots1.horse.x + 0.9, spots1.horse.z);
+await waitFor(async () => (await getState()).interact === 'horse', 4000, '木马互动');
+await api('interact');
+await sleep(150);
+check('摇木马记清单', (await getState()).freeTasks.horse === true);
+const cat0 = spots1.cat;
+await api('teleport', cat0.x + 1.2, cat0.z);
+const catNear = await waitFor(async () => (await getState()).freeTasks.cat === true, 4000, '接近小猫记找猫');
+check('靠近小猫记找猫', catNear);
+await waitFor(async () => (await getState()).interact === 'cat', 3000, '小猫互动');
+await api('interact');
+await sleep(150);
+await api('teleport', cat0.x + 3.6, cat0.z + 0.6);
+const catFollowed = await waitFor(async () => {
+  const c = (await page.evaluate(() => window.__sticky.freeSpots())).cat;
+  return Math.hypot(c.x - cat0.x, c.z - cat0.z) > 1.4;
+}, 4000, '猫跟随');
+check('摸摸小猫后猫会跟上', catFollowed);
+await api('teleport', spots1.fire.x + 1.0, spots1.fire.z);
+await waitFor(async () => (await getState()).interact === 'fire', 4000, '篝火互动');
+await api('interact');
+await sleep(150);
+check('烤火记清单', (await getState()).freeTasks.fire === true);
+// 砍倒一棵树记清单
+await api('teleport', freeLv.axe.x + 0.4, freeLv.axe.z);
+await api('pressAct');
+await waitFor(async () => (await getState()).held === 'axe', 3000, '拿斧子');
+const ft2 = freeLv.trees[0];
+await api('teleport', ft2.x - 0.65, ft2.z);
+await api('pressAct');
+let chopTask = false;
+const taskT0 = Date.now();
+while (Date.now() - taskT0 < 9000) {
+  const s = await getState();
+  if (s.freeTasks.chop) { chopTask = true; break; }
+  if (s.grounded && !s.swinging) await api('pressAct');
+  await sleep(100);
+}
+check('砍倒一棵树记清单', chopTask, JSON.stringify((await getState()).freeTasks));
+const cardDone = await page.evaluate(() => ({
+  title: document.getElementById('fcTitle').textContent,
+  done: document.getElementById('fcDone').textContent,
+  all: document.getElementById('freeCard').classList.contains('all-done')
+}));
+check('六件小事做完清单全亮', cardDone.all && cardDone.done === '6/6', JSON.stringify(cardDone));
+// 蘑菇 / 路牌
+const m0 = spots1.mushrooms[0];
+await api('teleport', m0.x, m0.z);
+const mushOk = await waitFor(async () => ((await getState()).decor || {}).mushroom >= 1, 3000, '踩蘑菇');
+check('踩到蘑菇会弹一下', mushOk, JSON.stringify((await getState()).decor));
+await api('teleport', spots1.sign.x, spots1.sign.z);
+const signOk = await waitFor(async () => ((await getState()).decor || {}).sign >= 1, 3000, '碰路牌');
+check('路过歪路牌会晃', signOk, JSON.stringify((await getState()).decor));
+// 星星全收
+for (const star of freeLv.stars) {
+  await api('teleport', star.x, star.z);
+  await sleep(150);
+}
+const starsAll = await waitFor(async () => (await getState()).freeStarDone === true, 4000, '6 星集齐庆祝');
+check('6 颗星集齐触发庆祝', starsAll && (await getState()).stars === 6);
+// 镜头遮挡
+await api('teleport', 11.4, -4.2);
+await api('setCamera', -Math.PI / 2, 0.46, 8.2);
+const occShort = await waitFor(async () => (await getState()).camActual < 6.5, 3000, '镜头遮挡收近');
+check('镜头被树/高台挡住时自动收近', occShort, 'camActual=' + (await getState()).camActual);
+await api('teleport', -6, 6);
+await api('setCamera', 0, 0.46, 8.2);
+const occClear = await waitFor(async () => Math.abs((await getState()).camActual - 8.2) < 0.8, 3000, '空旷处镜头恢复');
+check('空旷处镜头恢复原距离', occClear, 'camActual=' + (await getState()).camActual);
 await page.close();
 
 console.log('\n== 6. 手机竖屏 390×844 布局/触摸 ==');
@@ -421,6 +529,24 @@ await mpage.waitForTimeout(1800);
 const mp1 = await mpage.evaluate(() => window.__sticky.getState().pos);
 check('手机触摸点地能移动', Math.hypot(mp1.x - mp0.x, mp1.z - mp0.z) > 0.3, '移动 ' + Math.hypot(mp1.x - mp0.x, mp1.z - mp0.z).toFixed(2) + 'm');
 await mpage.screenshot({ path: path.join(root, '..', '..', 'tmp', 'sticky-m-play.png') });
+await mpage.evaluate(() => window.__sticky.backToMenu());
+await sleep(200);
+await mpage.locator('#freeRoamBtn').tap();
+await mpage.waitForFunction(() => window.__sticky.getState().phase === 'playing' && window.__sticky.getState().free, null, { timeout: 5000 });
+await sleep(300);
+const fport = await mpage.evaluate(() => {
+  const g = (id) => { const r = document.getElementById(id).getBoundingClientRect(); return { x: r.x, y: r.y, r: r.right, b: r.bottom }; };
+  const a = g('freeCard'), b = g('hintBar'), c = g('topRight');
+  const overlap = (p, q) => !(p.r <= q.x || q.r <= p.x || p.b <= q.y || q.b <= p.y);
+  return {
+    freeVisible: getComputedStyle(document.getElementById('freeCard')).display !== 'none',
+    overlapHint: overlap(a, b),
+    overlapTop: overlap(a, c),
+    hintBelow: b.y >= a.b,
+    overflow: document.documentElement.scrollWidth > window.innerWidth + 1
+  };
+});
+check('手机竖屏自由岛清单不压提示条/状态栏', fport.freeVisible && !fport.overlapHint && !fport.overlapTop && fport.hintBelow && !fport.overflow, JSON.stringify(fport));
 await mctx.close();
 
 console.log('\n== 7. 手机横屏 844×390 布局/摇杆 ==');
@@ -498,7 +624,7 @@ await lpage.locator('#freeRoamBtn').tap();
 await lpage.waitForFunction(() => window.__sticky.getState().phase === 'playing' && window.__sticky.getState().free, null, { timeout: 5000 });
 await lpage.waitForTimeout(300);
 const lfree = await lpage.evaluate(() => {
-  const ids = ['topRight', 'hintBar', 'stickyBar', 'actions', 'joy'];
+  const ids = ['topRight', 'hintBar', 'stickyBar', 'actions', 'joy', 'freeCard'];
   const rects = {};
   ids.forEach((id) => {
     const r = document.getElementById(id).getBoundingClientRect();
@@ -511,11 +637,12 @@ const lfree = await lpage.evaluate(() => {
   }
   return {
     questHidden: getComputedStyle(document.getElementById('questCard')).display === 'none',
+    freeVisible: getComputedStyle(document.getElementById('freeCard')).display !== 'none',
     hintTop: rects.hintBar.y,
     pairs
   };
 });
-check('横屏自由岛任务卡隐藏、提示条在顶部', lfree.questHidden && lfree.hintTop < 20, 'hintTop=' + lfree.hintTop.toFixed(0));
+check('横屏自由岛任务卡隐藏、清单显示、提示条在顶部', lfree.questHidden && lfree.freeVisible && lfree.hintTop < 20, 'hintTop=' + lfree.hintTop.toFixed(0));
 check('横屏自由岛 HUD 不重叠', lfree.pairs.length === 0, lfree.pairs.join(', ') || 'ok');
 // 手机横屏：按住【砍】连劈（一次按住，不用连点）
 const freeLv2 = await lpage.evaluate(() => window.SF.FREE);

@@ -128,6 +128,21 @@
     var catGroup = null;
     var catTail = null;
     var catHead = null;
+    var catPos = null;
+    var catFollow = false;
+    var catPet = 0;
+    var signGroup = null;
+    var signPos = null;
+    var signWobble = 0;
+    var signCool = 0;
+    var mushrooms = [];
+    var campfirePos = null;
+    var campfireBoost = 0;
+    var litBoost = 0;
+    var embers = [];
+    var emberTimer = 0;
+    var fireworks = [];
+    var decorCounts = { mushroom: 0, sign: 0 };
     var fireflies = [];
     var disposables = [];
 
@@ -365,6 +380,10 @@
         '  float sunAlign = max(dot(normalize(vec3(viewDir.x, 0.02, viewDir.z)), normalize(vec3(sunDir.x, 0.02, sunDir.z))), 0.0);',
         '  float glintScale = 1.0 - uNight * 0.35;',
         '  col += uSunCol * (spec * 0.75 + glint * (0.05 + 0.25 * smoothstep(0.55, 0.95, sunAlign))) * glintScale;',
+        '  float moonAlign = max(dot(normalize(vec3(viewDir.x, 0.02, viewDir.z)), normalize(vec3(sunDir.x, 0.02, sunDir.z))), 0.0);',
+        '  float moonBand = smoothstep(0.35, 0.95, moonAlign);',
+        '  float moonShim = 0.55 + 0.45 * sin(p.y * 6.5 + sin(p.x * 3.4 - t * 0.9) * 1.8 + t * 1.2);',
+        '  col += mix(uSunCol, vec3(0.76, 0.86, 1.0), 0.55) * moonBand * moonShim * uNight * 0.22;',
         '  float d = distance(cameraPosition, vWorld);',
         '  float fogF = smoothstep(30.0, 92.0, d);',
         '  col = mix(col, uFog, fogF);',
@@ -1273,6 +1292,7 @@
       g.scale.setScalar(0.78);
       g.rotation.y = Math.atan2(level.camp.x - x, level.camp.z - z) + (rnd() - 0.5) * 0.5;
       catGroup = g;
+      catPos = { x: x, z: z, y: y };
       return g;
     }
     function makeCampfire(x, y, z) {
@@ -1316,9 +1336,14 @@
       g.position.set(x, y, z);
       root.add(g);
       campfire = { f1: f1, f2: f2, f3: f3, glow: glow, phase: rnd() * 6 };
+      campfirePos = { x: x, z: z, y: y };
       return g;
     }
-    placeAroundCamp(makeLeaningSign, Math.PI * 0.55, 2.6, 0.8);
+    var sign = placeAroundCamp(makeLeaningSign, Math.PI * 0.55, 2.6, 0.8);
+    if (sign) {
+      signGroup = sign;
+      signPos = { x: sign.position.x, z: sign.position.z };
+    }
     var horse = placeAroundCamp(makeRockingHorse, -Math.PI * 0.55, 2.7, 0.9);
     if (horse) {
       horseGroup = horse;
@@ -1386,6 +1411,7 @@
           g.position.set(mx, heightAt(mx, mz) + 0.01, mz);
           root.add(g);
           reserved.push({ x: mx, z: mz });
+          mushrooms.push({ g: g, x: mx, z: mz, y: heightAt(mx, mz) + 0.01, base: gs, cool: 0, bump: 0 });
           placed++;
         }
       });
@@ -1536,7 +1562,8 @@
         root.add(mesh);
         fireflies.push({
           mesh: mesh, hx: hx, hz: hz, hy: d.y + 0.45 + rnd() * 0.7,
-          radius: 0.5 + rnd() * 0.9, speed: 0.35 + rnd() * 0.45, phase: rnd() * Math.PI * 2
+          radius: 0.5 + rnd() * 0.9, speed: 0.35 + rnd() * 0.45, phase: rnd() * Math.PI * 2,
+          follow: made >= 10
         });
         made++;
       }
@@ -1572,6 +1599,28 @@
       root.add(cm);
       chips.push({ mesh: cm, life: 0, max: 0.65, vx: 0, vy: 0, vz: 0 });
     }
+    // 篝火火星
+    var emberMat = track(new THREE.MeshBasicMaterial({ color: 0xffb75c, transparent: true, opacity: 0.9, depthWrite: false }));
+    for (var ei = 0; ei < 18; ei++) {
+      var em = new THREE.Mesh(new THREE.SphereGeometry(0.026, 5, 4), emberMat);
+      em.visible = false;
+      root.add(em);
+      embers.push({ mesh: em, life: 0, max: 1.1, vx: 0, vy: 0, vz: 0, phase: 0 });
+    }
+    // 烟花（自由岛集齐星星）
+    var fwMats = [
+      track(new THREE.MeshBasicMaterial({ color: 0xffd257 })),
+      track(new THREE.MeshBasicMaterial({ color: 0xff9fb4 })),
+      track(new THREE.MeshBasicMaterial({ color: 0x9fd0ff })),
+      track(new THREE.MeshBasicMaterial({ color: 0xbcffb0 }))
+    ];
+    var fwGeo = track(new THREE.OctahedronGeometry(0.09, 0));
+    for (var fwi = 0; fwi < 48; fwi++) {
+      var fwm = new THREE.Mesh(fwGeo, fwMats[fwi % fwMats.length]);
+      fwm.visible = false;
+      root.add(fwm);
+      fireworks.push({ mesh: fwm, life: 0, max: 1.0, vx: 0, vy: 0, vz: 0 });
+    }
 
     function spawnFrom(pool, x, y, z, n, speed, up) {
       var made = 0;
@@ -1593,6 +1642,75 @@
     function burstSparkle(x, y, z, n) { spawnFrom(sparkles, x, y, z, n || 8, 1.1, 1.7); }
     function burstSplash(x, y, z) { spawnFrom(droplets, x, y, z, 14, 1.3, 2.4); }
     function burstChips(x, y, z, n) { spawnFrom(chips, x, y, z, n || 6, 1.4, 1.9); }
+
+    function spawnEmber() {
+      if (!campfirePos) return;
+      for (var i = 0; i < embers.length; i++) {
+        var e = embers[i];
+        if (e.life > 0) continue;
+        e.max = 0.9 + Math.random() * 0.5;
+        e.life = e.max;
+        e.mesh.visible = true;
+        e.mesh.position.set(
+          campfirePos.x + (Math.random() - 0.5) * 0.22,
+          campfirePos.y + 0.3 + Math.random() * 0.15,
+          campfirePos.z + (Math.random() - 0.5) * 0.22
+        );
+        e.vx = (Math.random() - 0.5) * 0.16;
+        e.vy = 0.42 + Math.random() * 0.38;
+        e.vz = (Math.random() - 0.5) * 0.16;
+        e.phase = Math.random() * 6.28;
+        return;
+      }
+    }
+    function updateEmbers(dt, time) {
+      for (var i = 0; i < embers.length; i++) {
+        var e = embers[i];
+        if (e.life <= 0) continue;
+        e.life -= dt;
+        e.mesh.position.x += (e.vx + Math.sin(time * 3.2 + e.phase) * 0.12) * dt;
+        e.mesh.position.y += e.vy * dt;
+        e.mesh.position.z += (e.vz + Math.cos(time * 2.6 + e.phase) * 0.1) * dt;
+        var k = Math.max(0, e.life / e.max);
+        e.mesh.scale.setScalar(0.35 + k * 0.9);
+        if (e.life <= 0) e.mesh.visible = false;
+      }
+    }
+    function burstFirework(x, y, z) {
+      var made = 0;
+      for (var i = 0; i < fireworks.length && made < 14; i++) {
+        var p = fireworks[i];
+        if (p.life > 0) continue;
+        p.max = 0.85 + Math.random() * 0.45;
+        p.life = p.max;
+        p.mesh.material = fwMats[Math.floor(Math.random() * fwMats.length)];
+        p.mesh.visible = true;
+        p.mesh.position.set(x, y, z);
+        var th = Math.random() * Math.PI * 2;
+        var ph = Math.acos(2 * Math.random() - 1);
+        var sp = 1.5 + Math.random() * 1.5;
+        p.vx = Math.sin(ph) * Math.cos(th) * sp;
+        p.vy = Math.cos(ph) * sp * 0.8 + 0.5;
+        p.vz = Math.sin(ph) * Math.sin(th) * sp;
+        made++;
+      }
+    }
+    function updateFireworks(dt) {
+      for (var i = 0; i < fireworks.length; i++) {
+        var p = fireworks[i];
+        if (p.life <= 0) continue;
+        p.life -= dt;
+        p.vy -= 1.6 * dt;
+        p.mesh.position.x += p.vx * dt;
+        p.mesh.position.y += p.vy * dt;
+        p.mesh.position.z += p.vz * dt;
+        p.mesh.rotation.x += dt * 4;
+        p.mesh.rotation.y += dt * 3;
+        var k = Math.max(0, p.life / p.max);
+        p.mesh.scale.setScalar(0.3 + k * 0.85);
+        if (p.life <= 0) p.mesh.visible = false;
+      }
+    }
 
     function updateParticles(list, dt, gravity) {
       for (var i = 0; i < list.length; i++) {
@@ -1685,6 +1803,7 @@
     }
 
     function update(dt, time, state) {
+      var events = [];
       waterUniforms.uTime.value = time;
       skyUniforms.uTime.value = time;
       clouds.forEach(function (c) {
@@ -1730,23 +1849,103 @@
         bt.g.rotation.x = Math.cos(time * 0.8 + bt.phase) * 0.035;
       });
       // 提灯光晕呼吸（入夜后更亮）
-      lanternHaloMat.opacity = (0.2 + 0.08 * Math.sin(time * 2.6)) * (1 - nightNow * 0.4) + nightNow * 0.5;
+      lanternHaloMat.opacity = (0.2 + 0.08 * Math.sin(time * 2.6)) * (1 - nightNow * 0.4) + nightNow * 0.5 + litBoost * 0.22;
       // 篝火
       if (campfire) {
+        campfireBoost = Math.max(0, campfireBoost - dt);
         var ft = time * 9 + campfire.phase;
-        var fl = 0.85 + nightNow * 0.45;
+        var fl = 0.85 + nightNow * 0.45 + campfireBoost * 0.35;
         campfire.f1.scale.set(1 + 0.12 * Math.sin(ft), (1.05 + 0.22 * Math.sin(ft * 1.3)) * fl, 1 + 0.12 * Math.cos(ft * 0.9));
         campfire.f2.scale.set(1 + 0.15 * Math.sin(ft * 1.2 + 1), (1 + 0.28 * Math.sin(ft * 1.5 + 2)) * fl, 1);
         campfire.f2.position.y = 0.3 + 0.03 * Math.sin(ft * 1.7);
         campfire.f3.scale.set(1, 0.9 + 0.25 * Math.sin(ft * 1.9 + 0.5), 1);
-        campfire.glow.material.opacity = (0.16 + nightNow * 0.44) * (0.85 + 0.15 * Math.sin(ft * 0.7));
+        campfire.glow.material.opacity = (0.16 + nightNow * 0.44) * (0.85 + 0.15 * Math.sin(ft * 0.7)) + campfireBoost * 0.1 + litBoost * 0.06;
       }
       // 猫：尾巴晃 + 呼吸
       if (catTail) catTail.rotation.y = Math.sin(time * 1.5) * 0.45 + Math.sin(time * 2.3 + 1) * 0.15;
-      if (catGroup) catGroup.scale.set(0.78, 0.78 * (1 + Math.sin(time * 1.8) * 0.012), 0.78);
       if (catHead) catHead.rotation.x = Math.sin(time * 0.6) * 0.06;
+      if (catGroup) {
+        var catBounce = 1;
+        if (catPet > 0) {
+          catPet = Math.max(0, catPet - dt);
+          catBounce = 1 + Math.sin(catPet * 22) * 0.08 * Math.min(1, catPet * 2);
+        }
+        catGroup.scale.set(0.78, 0.78 * (1 + Math.sin(time * 1.8) * 0.012) * catBounce, 0.78);
+        if (catFollow && state && state.pos && state.grounded) {
+          var pcat = state.pos;
+          var ctx = pcat.x - Math.sin(state.yaw) * 1.0 - Math.cos(state.yaw) * 0.55;
+          var ctz = pcat.z - Math.cos(state.yaw) * 1.0 + Math.sin(state.yaw) * 0.55;
+          var ccx = catGroup.position.x;
+          var ccz = catGroup.position.z;
+          var cdx = ctx - ccx;
+          var cdz = ctz - ccz;
+          var cd = Math.hypot(cdx, cdz);
+          if (cd > 0.12) {
+            var cstep = Math.min(cd, 2.3 * dt);
+            var cnx = ccx + (cdx / cd) * cstep;
+            var cnz = ccz + (cdz / cd) * cstep;
+            var cnh = heightAt(cnx, cnz);
+            var cch = heightAt(ccx, ccz);
+            if (cnh >= 0 && Math.abs(cnh - cch) < 0.6) {
+              catGroup.position.x = cnx;
+              catGroup.position.z = cnz;
+              catGroup.position.y = cnh;
+              if (catPos) { catPos.x = cnx; catPos.z = cnz; catPos.y = cnh; }
+            }
+            var cyaw = Math.atan2(cdx, cdz);
+            var cdiff = Math.atan2(Math.sin(cyaw - catGroup.rotation.y), Math.cos(cyaw - catGroup.rotation.y));
+            catGroup.rotation.y += cdiff * Math.min(1, dt * 8);
+          } else if (cd < 6) {
+            var pyaw = Math.atan2(pcat.x - ccx, pcat.z - ccz);
+            var pdiff = Math.atan2(Math.sin(pyaw - catGroup.rotation.y), Math.cos(pyaw - catGroup.rotation.y));
+            catGroup.rotation.y += pdiff * Math.min(1, dt * 4);
+          }
+        }
+      }
+      // 歪路牌：路过会晃一晃
+      if (signGroup && signPos) {
+        if (signCool > 0) signCool -= dt;
+        if (state && state.grounded && state.pos && signCool <= 0) {
+          var sdx = state.pos.x - signPos.x;
+          var sdz = state.pos.z - signPos.z;
+          if (sdx * sdx + sdz * sdz < 0.72 * 0.72) {
+            signWobble = 0.7;
+            signCool = 1.4;
+            decorCounts.sign++;
+            events.push('sign');
+          }
+        }
+        if (signWobble > 0) {
+          signWobble = Math.max(0, signWobble - dt);
+          var swk = signWobble / 0.7;
+          signGroup.rotation.z = Math.sin(signWobble * 34) * 0.16 * swk;
+          signGroup.rotation.x = Math.cos(signWobble * 27) * 0.06 * swk;
+        } else {
+          signGroup.rotation.z = 0;
+          signGroup.rotation.x = 0;
+        }
+      }
+      // 小蘑菇：踩到会弹一下
+      for (var mi = 0; mi < mushrooms.length; mi++) {
+        var mm = mushrooms[mi];
+        if (mm.cool > 0) mm.cool -= dt;
+        if (mm.bump > 0) mm.bump = Math.max(0, mm.bump - dt);
+        if (state && state.grounded && state.pos && mm.cool <= 0) {
+          var mdx = state.pos.x - mm.x;
+          var mdz = state.pos.z - mm.z;
+          if (mdx * mdx + mdz * mdz < 0.44 * 0.44) {
+            mm.cool = 0.9;
+            mm.bump = 0.5;
+            decorCounts.mushroom++;
+            events.push('mushroom');
+            burstSparkle(mm.x, mm.y + 0.25, mm.z, 3);
+          }
+        }
+        var mb = mm.bump > 0 ? Math.sin(mm.bump * 26) * (mm.bump / 0.5) * 0.35 : 0;
+        mm.g.scale.set(mm.base * (1 + mb), mm.base * (1 - mb * 1.2), mm.base * (1 + mb));
+      }
       // 萤火虫：入夜出现
-      fireflyMat.opacity = nightNow * 0.9;
+      fireflyMat.opacity = nightNow * (0.9 + litBoost * 0.25);
       for (var ffi = 0; ffi < fireflies.length; ffi++) {
         var ff = fireflies[ffi];
         var on = nightNow > 0.05;
@@ -1754,12 +1953,21 @@
         if (!on) continue;
         var fp = time * ff.speed + ff.phase;
         var blink = 0.55 + 0.45 * Math.sin(time * 2.6 + ff.phase * 3);
-        ff.mesh.scale.setScalar(blink);
-        ff.mesh.position.set(
-          ff.hx + Math.cos(fp) * ff.radius,
-          ff.hy + Math.sin(fp * 1.7) * 0.28,
-          ff.hz + Math.sin(fp * 0.8) * ff.radius
-        );
+        ff.mesh.scale.setScalar(blink * (1 + litBoost * 0.25));
+        if (ff.follow && state && state.pos) {
+          var fr = 1.5 + (ffi % 3) * 0.45;
+          ff.mesh.position.set(
+            state.pos.x + Math.cos(fp * 0.7) * fr,
+            state.feetY + 0.85 + Math.sin(fp * 1.9 + ff.phase) * 0.35,
+            state.pos.z + Math.sin(fp * 0.7) * fr
+          );
+        } else {
+          ff.mesh.position.set(
+            ff.hx + Math.cos(fp) * ff.radius,
+            ff.hy + Math.sin(fp * 1.7) * 0.28,
+            ff.hz + Math.sin(fp * 0.8) * ff.radius
+          );
+        }
       }
       // 摇摇马：被摇时前后晃
       if (horseGroup && horseRock > 0) {
@@ -1832,6 +2040,14 @@
       updateParticles(sparkles, dt, 4.2);
       updateParticles(droplets, dt, 7.5);
       updateParticles(chips, dt, 9.5);
+      emberTimer -= dt;
+      if (campfirePos && emberTimer <= 0) {
+        emberTimer = (nightNow > 0.3 ? 0.16 : 0.32) + Math.random() * 0.18;
+        spawnEmber();
+      }
+      updateEmbers(dt, time);
+      updateFireworks(dt);
+      return events;
     }
 
     function collectStars(px, py, pz) {
@@ -1895,6 +2111,18 @@
       nightNow = p.night;
     }
 
+    function petCat() {
+      catFollow = true;
+      catPet = 1.4;
+    }
+    function pokeCampfire() {
+      if (!campfirePos) return;
+      campfireBoost = 1.6;
+      for (var i = 0; i < 5; i++) spawnEmber();
+      burstSparkle(campfirePos.x, campfirePos.y + 0.55, campfirePos.z, 5);
+    }
+    function setLitBoost(v) { litBoost = v ? 1 : 0; }
+
     function dispose() {
       scene.remove(root);
       root.traverse(function (o) {
@@ -1943,7 +2171,17 @@
       burstChips: burstChips,
       pierSeat: pierSeat,
       horsePos: horsePos,
+      catPos: catPos,
+      campfirePos: campfirePos,
       rockHorse: rockHorse,
+      petCat: petCat,
+      isCatFollowing: function () { return catFollow; },
+      pokeCampfire: pokeCampfire,
+      setLitBoost: setLitBoost,
+      burstFirework: burstFirework,
+      mushroomSpots: function () { return mushrooms.map(function (m) { return { x: m.x, z: m.z }; }); },
+      signPos: signPos,
+      decorCounts: decorCounts,
       setPalette: setPalette,
       update: update,
       dispose: dispose

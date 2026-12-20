@@ -149,6 +149,18 @@
         tone({ freq: f, dur: i === notes.length - 1 ? 0.55 : 0.2, gain: 0.085, type: 'triangle', when: i * 0.12 });
       });
     },
+    boing: function () {
+      tone({ freq: 240, freqEnd: 520, dur: 0.13, gain: 0.055, type: 'sine' });
+      tone({ freq: 360, freqEnd: 620, dur: 0.1, gain: 0.025, type: 'triangle', when: 0.03 });
+    },
+    meow: function () {
+      tone({ freq: 620, freqEnd: 880, dur: 0.13, gain: 0.05, type: 'sine' });
+      tone({ freq: 760, freqEnd: 520, dur: 0.17, gain: 0.045, type: 'sine', when: 0.12 });
+    },
+    creak: function () {
+      noise({ dur: 0.13, gain: 0.035, freq: 360, freqEnd: 170, filter: 'bandpass', q: 1.2 });
+      tone({ freq: 190, freqEnd: 120, dur: 0.12, gain: 0.03, type: 'triangle' });
+    },
     locked: function () {
       tone({ freq: 190, freqEnd: 120, dur: 0.14, gain: 0.06, type: 'square' });
     }

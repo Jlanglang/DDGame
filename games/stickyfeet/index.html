@@ -260,6 +260,46 @@
     #actBtn.take #iconTake, #actBtn.chop #iconChop { display: block; }
     #actLabel { font-size: 12px; font-weight: 800; margin-top: 2px; }
 
+    /* 虚拟摇杆（手机横屏走路） */
+    #joy {
+      display: none;
+      position: absolute;
+      left: max(12px, env(safe-area-inset-left));
+      bottom: max(12px, env(safe-area-inset-bottom));
+      width: 100px;
+      height: 100px;
+      border-radius: 50%;
+      background: radial-gradient(circle at 50% 45%, rgba(255, 250, 240, 0.34), rgba(255, 250, 240, 0.16) 72%);
+      border: 2px solid rgba(255, 255, 255, 0.62);
+      box-shadow: var(--shadow);
+      pointer-events: auto;
+      touch-action: none;
+      align-items: center;
+      justify-content: center;
+    }
+    #joyKnob {
+      width: 44px;
+      height: 44px;
+      border-radius: 50%;
+      background: rgba(255, 250, 240, 0.92);
+      box-shadow: 0 4px 10px rgba(70, 46, 28, 0.3);
+      pointer-events: none;
+    }
+    #joy.active { border-color: rgba(255, 255, 255, 0.92); }
+    #joy.active #joyKnob { background: #fff; }
+    #joy::before {
+      content: "";
+      position: absolute;
+      inset: 12px;
+      border-radius: 50%;
+      border: 1px dashed rgba(255, 255, 255, 0.4);
+      pointer-events: none;
+    }
+    #joy.active {
+      border-color: rgba(255, 255, 255, 0.95);
+      background: radial-gradient(circle at 50% 45%, rgba(255, 250, 240, 0.42), rgba(255, 250, 240, 0.2) 72%);
+    }
+
     /* 飘字 / toast / 开场 */
     #floaters { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
     .floater {
@@ -420,6 +460,39 @@
       color: #40332b;
       box-shadow: 0 6px 14px rgba(70, 46, 28, 0.12);
     }
+    .free-roam-btn {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-wrap: wrap;
+      gap: 4px 10px;
+      width: 100%;
+      margin-top: 14px;
+      min-height: 52px;
+      padding: 10px 16px;
+      border: 2px solid rgba(255, 255, 255, 0.85);
+      border-radius: 999px;
+      background: linear-gradient(90deg, rgba(63, 154, 158, 0.95), rgba(96, 176, 148, 0.95));
+      color: #fffaf0;
+      font-size: 15px;
+      font-weight: 900;
+      box-shadow: var(--shadow);
+      transition: transform .16s ease, box-shadow .16s ease;
+    }
+    .free-roam-btn span { font-size: 12px; font-weight: 700; opacity: .92; }
+    .free-roam-btn:hover { transform: translateY(-2px); box-shadow: 0 14px 28px rgba(40, 80, 70, 0.26); }
+    .free-roam-btn:active { transform: translateY(0) scale(0.99); }
+
+    /* 自由岛：没有任务卡和计时，提示条可点来互动 */
+    .free-mode #questCard { display: none !important; }
+    .free-mode #timer { display: none !important; }
+    .free-mode #hintBar.can-interact { pointer-events: auto; cursor: pointer; }
+
+    /* 看海慢镜头：收起操作 HUD，只留提示条；点屏幕 / 提示条起身 */
+    #stickyBar, #actions, #joy, #topRight { transition: opacity .25s ease; }
+    .cinema-mode #stickyBar, .cinema-mode #actions, .cinema-mode #joy { opacity: 0; pointer-events: none; }
+    .cinema-mode #topRight { opacity: 0; }
+    .cinema-mode #topRight .pill, .cinema-mode #topRight .round { pointer-events: none; }
 
     .panel {
       width: min(420px, 100%);
@@ -533,14 +606,130 @@
       .lv-best { display: none; }
       .lv-go { grid-area: go; margin-top: 0; justify-self: end; padding: 6px 12px; font-size: 12px; }
       .help-line { margin-top: 12px; font-size: 12px; padding: 8px 12px; }
+      .free-roam-btn { margin-top: 12px; min-height: 48px; font-size: 14px; padding: 8px 12px; }
+      .free-mode #hintBar { top: max(66px, calc(env(safe-area-inset-top) + 62px)); }
       .overlay { padding: 14px; }
     }
-    @media (max-height: 560px) and (orientation: landscape) {
-      #overlayStart { align-items: flex-start; }
-      .title { font-size: 42px; }
-      .level-card { min-height: 0; padding: 10px 12px; }
-      .level-list { margin-top: 10px; gap: 8px; }
+    /* ---------- 手机横屏 ---------- */
+    @media (orientation: landscape) and (max-height: 560px) and (hover: none) and (pointer: coarse) {
+      #questCard {
+        top: max(8px, env(safe-area-inset-top));
+        left: max(8px, env(safe-area-inset-left));
+        width: 190px;
+        padding: 7px 9px;
+        border-radius: 14px;
+      }
+      #questName { font-size: 13px; }
+      #questStep { font-size: 10px; line-height: 1.3; margin: 2px 0 5px; min-height: 0; }
+      .wood-row { font-size: 11px; gap: 5px; }
+      .wood-ico { width: 15px; height: 8px; }
+      #woodBar { margin-top: 4px; height: 6px; }
+      #buildBtn { min-height: 44px; margin-top: 6px; border-radius: 12px; font-size: 12.5px; }
+      #topRight {
+        top: max(8px, env(safe-area-inset-top));
+        right: max(8px, env(safe-area-inset-right));
+        gap: 4px;
+      }
+      .pill { height: 34px; padding: 0 8px; font-size: 12px; }
+      .round { width: 44px; height: 44px; }
+      #hintBar {
+        top: max(8px, env(safe-area-inset-top));
+        left: calc(214px + env(safe-area-inset-left));
+        right: calc(236px + env(safe-area-inset-right));
+        transform: none;
+        max-width: none;
+        justify-content: center;
+        font-size: 11.5px;
+        line-height: 1.3;
+        padding: 6px 10px;
+        border-radius: 14px;
+        white-space: normal;
+      }
+      #hintBar::before { display: none; }
+      #hintBar.pop { animation: hintPopL .32s cubic-bezier(.2, 1.6, .4, 1); }
+      @keyframes hintPopL { 0% { transform: scale(0.88); } 100% { transform: scale(1); } }
+      .free-mode #hintBar { top: max(8px, env(safe-area-inset-top)); }
+      #stickyBar {
+        left: max(10px, env(safe-area-inset-left));
+        bottom: calc(120px + env(safe-area-inset-bottom));
+        transform: none;
+        width: auto;
+        max-width: none;
+        gap: 4px;
+        padding: 4px;
+        border-radius: 14px;
+      }
+      .sticky-cap { display: flex; padding: 0 2px 0 4px; font-size: 9px; }
+      .preset { min-width: 56px; flex: none; min-height: 44px; padding: 2px 6px; border-radius: 11px; }
+      .preset b { font-size: 12px; }
+      .preset small { font-size: 8px; }
+      .preset .lock { font-size: 8px; }
+      #actions {
+        right: max(10px, env(safe-area-inset-right));
+        bottom: max(10px, env(safe-area-inset-bottom));
+        gap: 8px;
+      }
+      #dropBtn { width: 44px; height: 44px; font-size: 12px; }
+      #jumpBtn { width: 74px; height: 74px; }
+      .jump-label { font-size: 20px; }
+      .jump-hint { font-size: 8px; margin-top: 2px; }
+      #actBtn { width: 84px; height: 84px; }
+      #actBtn svg { width: 34px; height: 34px; }
+      #actLabel { font-size: 11px; }
+      #toast { bottom: 96px; font-size: 13px; }
+      #joy { display: flex; }
+
+      /* 开始 / 结算 / 暂停：横屏压扁，尽量一屏放下 */
+      .overlay {
+        padding: 10px max(10px, env(safe-area-inset-right)) 10px max(10px, env(safe-area-inset-left));
+      }
+      #overlayStart { align-items: center; }
+      #overlayWin { justify-content: center; padding-right: 10px; }
+      .start-card { width: min(760px, 100%); }
+      .kicker { font-size: 9px; padding: 3px 10px 3px 13px; letter-spacing: .22em; }
+      .title { font-size: 34px; margin: 5px 0 2px; }
+      .tagline { font-size: 12px; margin: 4px 0 0; }
+      .level-list { grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 8px; }
+      .level-card {
+        min-height: 0;
+        padding: 7px 9px;
+        gap: 2px;
+        border-radius: 16px;
+        display: flex;
+        flex-direction: column;
+        align-items: flex-start;
+      }
+      .lv-no { font-size: 10px; }
+      .lv-name { font-size: 15px; }
       .lv-sub { display: none; }
+      .lv-stars { font-size: 14px; letter-spacing: 1px; text-align: left; }
+      .lv-best { display: none; }
+      .lv-go { align-self: flex-start; margin-top: 2px; padding: 4px 10px; font-size: 11px; }
+      .free-roam-btn { margin-top: 8px; min-height: 44px; padding: 5px 12px; font-size: 13px; }
+      .free-roam-btn span { font-size: 10.5px; }
+      .help-line { margin-top: 8px; padding: 5px 10px; font-size: 11px; }
+      .panel { padding: 12px 16px; border-radius: 20px; }
+      .panel h2 { font-size: 20px; }
+      .panel .sub { margin: 0 0 6px; font-size: 11.5px; }
+      .win-stars { font-size: 24px; margin: 2px 0 8px; }
+      .stats { margin-bottom: 8px; }
+      .stat { padding: 6px 4px; }
+      .stat b { font-size: 15px; }
+      .stat span { font-size: 10px; }
+      .note { margin: 0 0 8px; font-size: 11px; }
+      .btn { min-height: 44px; font-size: 13px; margin-top: 6px; }
+      .controls-help { display: none; }
+    }
+    @media (orientation: landscape) and (max-height: 560px) and (max-width: 640px) and (hover: none) and (pointer: coarse) {
+      #questCard { left: max(6px, env(safe-area-inset-left)); width: 158px; padding: 6px 8px; }
+      #hintBar {
+        left: calc(172px + env(safe-area-inset-left));
+        right: calc(222px + env(safe-area-inset-right));
+      }
+      .pill { padding: 0 6px; font-size: 11.5px; }
+      #topRight { gap: 3px; }
+      .sticky-cap { display: none; }
+      .preset { min-width: 50px; }
     }
   </style>
 </head>
@@ -563,7 +752,7 @@
     <div id="topRight">
       <span class="pill" id="timer">00:00</span>
       <span class="pill" id="starCount" title="海星">★ 0/3</span>
-      <button type="button" class="round" id="muteBtn" title="音效" aria-label="音效">
+      <button type="button" class="round" id="muteBtn" title="声音" aria-label="声音">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M4 9v6h4l5 4V5L8 9H4z" fill="currentColor" stroke="none"/>
           <path class="wave" d="M16.5 8.5a5 5 0 0 1 0 7"/>
@@ -620,6 +809,10 @@
       </button>
     </div>
 
+    <div id="joy" aria-label="移动摇杆" role="application">
+      <div id="joyKnob"></div>
+    </div>
+
     <div id="floaters"></div>
   </div>
 
@@ -630,9 +823,10 @@
     <div class="start-card">
       <span class="kicker">STICKY FEET ISLAND</span>
       <h1 class="title">黏脚小岛</h1>
-      <p class="tagline">黏得越牢，跳得越远 —— 砍够木头，把家和灯塔盖起来</p>
+      <p class="tagline">太阳正好，海风慢慢 —— 走一走，砍点木头，把家盖起来</p>
       <div class="level-list" id="levelList"></div>
-      <div class="help-line">点地走路 / WASD · 按住【跳】蓄力 · 1 2 3 切黏度 · 拖画布转视角</div>
+      <button type="button" class="free-roam-btn" id="freeRoamBtn"><b>随便逛逛 · 自由岛</b><span>不赶任务，看海发呆也行</span></button>
+      <div class="help-line">点地 / 横屏摇杆走路 · WASD · 按住【跳】蓄力 · 1 2 3 切黏度 · 拖画布转视角</div>
     </div>
   </div>
 
@@ -656,15 +850,15 @@
   <div class="overlay hidden" id="overlayMenu">
     <div class="panel">
       <h2>歇一会儿</h2>
-      <p class="sub">黏脚小岛 · 暂停</p>
+      <p class="sub">喝口水，岛又不会跑</p>
       <button type="button" class="btn primary" id="resumeBtn">继续游戏</button>
       <button type="button" class="btn" id="menuReplayBtn">重玩本关</button>
       <button type="button" class="btn" id="menuBackBtn">返回选关</button>
-      <button type="button" class="btn" id="menuMuteBtn">音效：开</button>
+      <button type="button" class="btn" id="menuMuteBtn">声音：开</button>
       <div class="controls-help">
-        <b>走路</b>：点地面 / WASD / 方向键<br>
+        <b>走路</b>：点地面 / 手机横屏左下摇杆 / WASD / 方向键<br>
         <b>跳</b>：按住【跳】或空格蓄力，松手起跳；超黏跳最远、走得最慢<br>
-        <b>砍树</b>：点【拿】捡斧子，再点【砍】或直接点树<br>
+        <b>砍树</b>：点【拿】捡斧子，再点【砍】或直接点树（手机按住【砍】连劈）<br>
         <b>镜头</b>：按住画布拖 / 滚轮 / 双指捏合
       </div>
     </div>
@@ -672,10 +866,10 @@
 
   <!-- three.js r160.1 MIT -->
   <script src="vendor/three.min.js"></script>
-  <script src="src/config.js?v=2"></script>
-  <script src="src/audio.js?v=2"></script>
-  <script src="src/character.js?v=2"></script>
-  <script src="src/world.js?v=2"></script>
-  <script src="src/game.js?v=2"></script>
+  <script src="src/config.js?v=9"></script>
+  <script src="src/audio.js?v=9"></script>
+  <script src="src/character.js?v=9"></script>
+  <script src="src/world.js?v=9"></script>
+  <script src="src/game.js?v=9"></script>
 </body>
 </html>

@@ -16,6 +16,10 @@
     var SOCKET_DROP = SF.SOCKET_DROP;
     var FOOT_Y = SF.FOOT_Y;
     var BASE_HIP = SF.BASE_HIP;
+    // 整个角色（身体/脚/绳/光环）按 K 缩放；REST、FOOT_Y 是“世界单位”的脚部参数，先乘进去
+    var K = SF.CHAR_SCALE || 1;
+    REST *= K;
+    FOOT_Y *= K;
 
     var mat = {
       skin: new THREE.MeshLambertMaterial({ color: 0xf6c9a8 }),
@@ -50,6 +54,7 @@
     var torso = new THREE.Group();
     bob.add(torso);
     rig.add(bob);
+    rig.scale.setScalar(K);
     scene.add(rig);
 
     // ---- 身体 ----
@@ -201,6 +206,7 @@
         new THREE.MeshBasicMaterial({ color: 0xf5a742, transparent: true, opacity: 0.65, depthWrite: false, side: THREE.DoubleSide })
       );
       ring.rotation.x = -Math.PI / 2;
+      ring.scale.setScalar(K);
       scene.add(ring);
       return {
         side: side,
@@ -226,6 +232,16 @@
     chargeRing.rotation.x = -Math.PI / 2;
     chargeRing.visible = false;
     scene.add(chargeRing);
+
+    // 挥砍拖尾（挂在躯干上，跟着 rig 一起缩）
+    var swingFx = new THREE.Mesh(
+      new THREE.RingGeometry(0.45, 0.95, 20, 1, -2.02, 2.9),
+      new THREE.MeshBasicMaterial({ color: 0xfff1cf, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, fog: false })
+    );
+    swingFx.rotation.y = -Math.PI / 2;
+    swingFx.position.set(0.27, 0.08, 0.02);
+    swingFx.visible = false;
+    torso.add(swingFx);
 
     // 临时向量
     var ropeTan = [];
@@ -257,12 +273,13 @@
       preset: SF.PRESETS[0],
       charging: false,
       charge: 0,
-      chopT: 0,
+      chop: -1,
       holdingAxe: false,
       land: 0,
       time: 0
     };
     var hipShown = BASE_HIP;
+    var bodyLean = 0;
     var headLagX = 0;
     var headLagZ = 0;
     var blinkAt = 2.5;
@@ -281,13 +298,13 @@
     }
 
     function socketAt(foot, out) {
-      localToWorld(foot.side * 0.16, state.feetY + hipShown - SOCKET_DROP, 0, out);
+      localToWorld(foot.side * 0.16 * K, state.feetY + (hipShown - SOCKET_DROP) * K, 0, out);
       return out;
     }
 
     function placeFootTarget(foot, out, ahead) {
-      var lx = foot.side * 0.2;
-      var lz = ahead;
+      var lx = foot.side * 0.2 * K;
+      var lz = ahead * K;
       var c = Math.cos(state.yaw);
       var s = Math.sin(state.yaw);
       out.x = state.pos.x + state.velx * 0.1 + lx * c + lz * s;
@@ -307,10 +324,10 @@
     }
 
     function radiusAt(t, stretch01) {
-      var end = THREE.MathUtils.lerp(0.086, 0.064, t);
+      var end = THREE.MathUtils.lerp(0.086, 0.064, t) * K;
       var pinch = Math.sin(Math.PI * t) * 0.55 * stretch01;
-      var flare = Math.exp(-t * 7) * 0.03;
-      return Math.max(0.036, end * (1 - pinch) + flare);
+      var flare = Math.exp(-t * 7) * 0.03 * K;
+      return Math.max(0.036 * K, end * (1 - pinch) + flare);
     }
 
     function updateRope(meshRope, points, stretch01) {
@@ -370,7 +387,7 @@
       headLagX = 0;
       headLagZ = 0;
       feet.forEach(function (foot) {
-        localToWorld(foot.side * 0.2, floorY + FOOT_Y, 0.02, foot.pos);
+        localToWorld(foot.side * 0.2 * K, floorY + FOOT_Y, 0.02 * K, foot.pos);
         if (heightAt(foot.pos.x, foot.pos.z) < 0) {
           foot.pos.x = pos.x;
           foot.pos.z = pos.z;
@@ -391,7 +408,7 @@
     function landOn(floorY) {
       feet.forEach(function (foot) {
         if (foot.planted) return;
-        localToWorld(foot.side * 0.2, floorY + FOOT_Y, 0.03, foot.pos);
+        localToWorld(foot.side * 0.2 * K, floorY + FOOT_Y, 0.03 * K, foot.pos);
         var h = heightAt(foot.pos.x, foot.pos.z);
         if (h < 0) {
           foot.pos.x = state.pos.x;
@@ -417,10 +434,12 @@
       armR.userData.hand.add(axe);
       axe.position.set(0, -0.02, 0.06);
       axe.rotation.set(Math.PI * 0.5, 0, 0);
+      axe.scale.setScalar(1 / K);
     }
 
     function detachAxe(axe) {
       if (axe.parent) axe.parent.remove(axe);
+      axe.scale.setScalar(1);
       scene.add(axe);
     }
 
@@ -437,7 +456,9 @@
       state.preset = s.preset;
       state.charging = s.charging;
       state.charge = s.charge;
-      state.chopT = s.chopT;
+      state.chop = s.chop === undefined ? -1 : s.chop;
+      state.swingStyle = s.swingStyle || 0;
+      state.swingVar = s.swingVar || 0;
       state.holdingAxe = s.holdingAxe;
       state.land = s.land;
       state.time += dt;
@@ -454,13 +475,13 @@
         socketAt(foot, foot.sock);
         if (!state.grounded) {
           var distAir = foot.sock.distanceTo(foot.pos);
-          if (foot.planted && distAir > state.preset.release) foot.planted = false;
+          if (foot.planted && distAir > state.preset.release * K) foot.planted = false;
           if (foot.planted) {
             var fhA = heightAt(foot.pos.x, foot.pos.z);
             if (fhA >= 0) foot.pos.y = fhA + FOOT_Y;
             return;
           }
-          localToWorld(foot.side * 0.14, state.feetY + 0.12, 0.04, hover);
+          localToWorld(foot.side * 0.14 * K, state.feetY + 0.12 * K, 0.04 * K, hover);
           var k = 1 - Math.exp(-9 * dt);
           foot.pos.x += (hover.x - foot.pos.x) * k;
           foot.pos.y += (hover.y - foot.pos.y) * k;
@@ -476,7 +497,7 @@
           foot.pos.z = foot.from.z + (foot.to.z - foot.from.z) * e;
           var fh = heightAt(foot.pos.x, foot.pos.z);
           if (fh < 0) fh = Math.max(0, foot.from.y - FOOT_Y);
-          foot.pos.y = fh + FOOT_Y + Math.sin(Math.PI * t) * state.preset.arc;
+          foot.pos.y = fh + FOOT_Y + Math.sin(Math.PI * t) * state.preset.arc * K;
           foot.yaw = dampAngle(foot.yaw, state.yaw, 14, dt);
           if (t >= 1) {
             foot.planted = true;
@@ -496,7 +517,7 @@
         var dist = foot.sock.distanceTo(foot.pos);
         if (state.moving) {
           var otherBusy = !other.planted;
-          if (dist > state.preset.release * 1.6 || (dist > state.preset.release && !otherBusy)) {
+          if (dist > state.preset.release * K * 1.6 || (dist > state.preset.release * K && !otherBusy)) {
             beginSwing(foot, 0.22, state.preset.swing);
           }
         }
@@ -510,6 +531,53 @@
         maxDist = Math.max(maxDist, foot.sock.distanceTo(foot.pos));
       });
       stretch = maxDist / REST;
+
+      // 挥砍姿态：起手（0~0.34）→ 劈下（0.34~0.54）→ 收势
+      var ch = state.holdingAxe ? state.chop : -1;
+      var style = state.swingStyle ? 1 : 0;
+      var svar = state.swingVar || 0;
+      var armHold = -0.72;
+      // 直劈（style 0）与斜抡（style 1）两种挥法，每次再带一点随机偏摆
+      var armWind = (style === 1 ? -2.12 : -2.45) + svar * 0.1;
+      var armEnd = (style === 1 ? 0.62 : 0.42) + svar * 0.08;
+      var twistAmp = (style === 1 ? 0.52 : 0.36) * (1 + svar * 0.12);
+      var armX = armHold;
+      var chopLean = 0;
+      var chopTwist = 0;
+      var chopDrop = 0;
+      var chopLunge = 0;
+      var windAmt = 0;
+      var strikeAmt = 0;
+      if (ch >= 0) {
+        if (ch < 0.34) {
+          var tw = Math.min(1, ch / 0.34);
+          var ew = 1 - Math.pow(1 - tw, 3);
+          armX = armHold + (armWind - armHold) * ew;
+          chopLean = -0.16 * ew;
+          chopTwist = twistAmp * ew;
+          chopDrop = -0.02 * ew;
+          windAmt = ew;
+        } else if (ch < 0.54) {
+          var tc = Math.min(1, (ch - 0.34) / 0.2);
+          var ec = tc * tc;
+          armX = armWind + (armEnd - armWind) * ec;
+          chopLean = -0.16 + 0.56 * ec;
+          chopTwist = twistAmp - twistAmp * 1.95 * ec;
+          chopDrop = -0.02 + 0.10 * ec;
+          chopLunge = 0.055 * ec;
+          windAmt = 1 - ec;
+          strikeAmt = ec;
+        } else {
+          var tr = Math.min(1, (ch - 0.54) / 0.46);
+          var er = 1 - Math.pow(1 - tr, 3);
+          armX = armEnd + (armHold - armEnd) * er;
+          chopLean = 0.40 * (1 - er);
+          chopTwist = -twistAmp * 0.95 * (1 - er);
+          chopDrop = 0.08 * (1 - er);
+          chopLunge = 0.055 * (1 - er);
+          strikeAmt = 1 - er;
+        }
+      }
 
       // 身体
       var c = Math.cos(state.yaw);
@@ -528,12 +596,16 @@
       var sx = Math.max(0.72, 1 + sq - rise);
       var sy = Math.max(0.72, 1 - sq + rise);
       body.position.set(0, 0, 0);
-      torso.position.y = hipShown;
+      torso.position.y = hipShown + chopDrop;
+      torso.position.z = chopLunge;
+      torso.rotation.y = chopTwist;
       body.scale.set(sx, sy, sx);
       // 头部
       var breath = Math.sin(state.time * 2.1) * 0.006;
       head.position.set(headLagX, 0.38 + breath, headLagZ);
-      bob.rotation.x = THREE.MathUtils.damp(bob.rotation.x, THREE.MathUtils.clamp(state.speed * 0.03 + dip * 0.22, 0, 0.3), 8, dt);
+      head.rotation.x = windAmt * (-0.10) + strikeAmt * 0.18;
+      bodyLean = THREE.MathUtils.damp(bodyLean, THREE.MathUtils.clamp(state.speed * 0.03 + dip * 0.22, 0, 0.3), 8, dt);
+      bob.rotation.x = bodyLean + chopLean;
       armL.position.set(-0.27, 0.08, 0.02);
       armR.position.set(0.27, 0.08, 0.02);
 
@@ -555,13 +627,13 @@
       feet.forEach(function (foot) {
         socketAt(foot, foot.sock);
         var dist = foot.sock.distanceTo(foot.pos);
-        var stretch01 = THREE.MathUtils.clamp((dist - REST) / Math.max(0.2, state.preset.release - REST), 0, 1);
-        var slack = THREE.MathUtils.clamp(1 - (dist - REST) / 0.55, 0, 1);
+        var stretch01 = THREE.MathUtils.clamp((dist - REST) / Math.max(0.2 * K, state.preset.release * K - REST), 0, 1);
+        var slack = THREE.MathUtils.clamp(1 - (dist - REST) / (0.55 * K), 0, 1);
         ankle.copy(foot.pos);
         knee.copy(foot.sock).lerp(ankle, 0.45);
-        knee.y -= 0.14 * slack;
-        knee.x += foot.side * c * 0.06 * slack;
-        knee.z += -foot.side * sn * 0.06 * slack;
+        knee.y -= 0.14 * K * slack;
+        knee.x += foot.side * c * 0.06 * K * slack;
+        knee.z += -foot.side * sn * 0.06 * K * slack;
         for (var p = 0; p < P; p++) {
           var tp = p / (P - 1);
           var u = 1 - tp;
@@ -577,7 +649,7 @@
         var pop = foot.pop * 0.16;
         foot.mesh.position.set(foot.pos.x, foot.pos.y, foot.pos.z);
         foot.mesh.rotation.set(0, foot.yaw, 0);
-        foot.mesh.scale.set(1 + pop, 1 - pop * 0.25, 1 + pop * 0.3);
+        foot.mesh.scale.set(K * (1 + pop), K * (1 - pop * 0.25), K * (1 + pop * 0.3));
         // 黏度光环
         var showRing = state.grounded && foot.planted;
         foot.ring.visible = showRing;
@@ -587,30 +659,51 @@
           var pulse = 0.55 + 0.2 * Math.sin(state.time * 4 + foot.side);
           foot.ring.material.opacity = state.preset.id === 'quick' ? 0.28 : pulse;
         }
-        // 手臂
-        var fz = (foot.pos.x - state.pos.x) * sn + (foot.pos.z - state.pos.z) * c;
-        var arm = foot.side < 0 ? armL : armR;
-        var lift = state.grounded ? 0 : 0.8;
-        var holding = state.holdingAxe && foot.side > 0;
-        var chopArc = holding && state.chopT > 0 ? Math.sin((1 - state.chopT) * Math.PI) * 1.35 : 0;
-        var swingArm = THREE.MathUtils.clamp(-fz * 0.35, -0.24, 0.24);
-        if (holding) {
-          arm.rotation.z = 0.42;
-          arm.rotation.x = -0.72 + swingArm - lift - chopArc * 0.9;
-        } else if (state.charging) {
+      });
+
+      // 手臂：持斧手走挥砍曲线，另一只手做配重
+      var lift = state.grounded ? 0 : 0.8;
+      var swingL = 0;
+      var swingR = 0;
+      [0, 1].forEach(function (fi) {
+        var ft = feet[fi];
+        var fz = (ft.pos.x - state.pos.x) * sn + (ft.pos.z - state.pos.z) * c;
+        var sw = THREE.MathUtils.clamp(-fz * 0.35, -0.24, 0.24);
+        if (ft.side < 0) swingL = sw; else swingR = sw;
+      });
+      if (state.holdingAxe) {
+        armR.rotation.z = 0.42 + windAmt * (style === 1 ? 0.46 : 0.16) - strikeAmt * (style === 1 ? 0.02 : 0.08);
+        armR.rotation.x = armX + swingR * 0.3 - lift;
+        armL.rotation.x = armL.userData.restX + swingL - lift + windAmt * (-0.62) + strikeAmt * 1.35;
+        armL.rotation.z = armL.userData.side * 0.18 - windAmt * 0.26 + strikeAmt * 0.12;
+      } else if (state.charging) {
+        [armL, armR].forEach(function (arm) {
           arm.rotation.z = arm.userData.side * 0.35;
           arm.rotation.x = arm.userData.restX - 0.55 * state.charge - lift;
-        } else {
-          arm.rotation.z = arm.userData.side * 0.18;
-          arm.rotation.x = arm.userData.restX + swingArm - lift;
-        }
-      });
+        });
+      } else {
+        armL.rotation.z = armL.userData.side * 0.18;
+        armR.rotation.z = armR.userData.side * 0.18;
+        armL.rotation.x = armL.userData.restX + swingL - lift;
+        armR.rotation.x = armR.userData.restX + swingR - lift;
+      }
+
+      // 挥砍拖尾
+      swingFx.visible = ch >= 0.34 && ch < 0.60;
+      if (swingFx.visible) {
+        var tf = Math.min(1, Math.max(0, (ch - 0.34) / 0.26));
+        swingFx.material.opacity = Math.sin(Math.min(1, tf * 1.15) * Math.PI) * 0.55;
+        swingFx.scale.setScalar(0.85 + tf * 0.3);
+      }
+      // 围巾随风飘
+      scarfTail.rotation.x = 0.25 + Math.sin(state.time * 2.6) * 0.08 + Math.min(0.25, state.speed * 0.02);
+      scarfTail.rotation.z = -0.2 + Math.sin(state.time * 3.3 + 0.6) * 0.07;
 
       // 蓄力环
       chargeRing.visible = state.charging && state.grounded;
       if (chargeRing.visible) {
         chargeRing.position.set(state.pos.x, state.feetY + 0.035, state.pos.z);
-        var sc = 0.55 + state.charge * 1.05;
+        var sc = K * (0.55 + state.charge * 1.05);
         chargeRing.scale.setScalar(sc);
         chargeRing.material.opacity = 0.28 + state.charge * 0.55;
       }

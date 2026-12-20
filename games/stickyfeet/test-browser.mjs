@@ -138,12 +138,17 @@ async function chopTree(lv, tree, targetWood) {
   }
   if (!ok) return false;
   await api('pressAct');
+  let lastPress = Date.now();
   const t0 = Date.now();
   while (Date.now() - t0 < 9000) {
     const st = await getState();
     if (st.wood >= targetWood) return true;
-    // 树砍完还没捡到：挪近一点等自动捡
-    await sleep(100);
+    // 自由挥砍：连按接力下一刀（0.44s 一刀），掉落的木头走近自动捡
+    if (st.grounded && Date.now() - lastPress > 320) {
+      await api('pressAct');
+      lastPress = Date.now();
+    }
+    await sleep(80);
   }
   return (await getState()).wood >= targetWood;
 }
@@ -189,13 +194,13 @@ await api('setPreset', 1);
 await api('startCharge');
 await waitFor(async () => (await getState()).charge >= 0.98, 6000, '蓄满力');
 await api('endCharge');
-check('起跳后离地', !(await getState()).grounded || (await getState()).pos.x > 1.2);
+check('起跳后离地', !(await getState()).grounded || (await getState()).pos.x > tk2.x);
 let landed2 = await waitFor(async () => {
   const st = await getState();
   return st.grounded && st.dying === 0 && st.pos.x > tk2.x + 0.3;
 }, 6000, '黏脚满蓄力跳到对岸');
 let st2 = await getState();
-check('黏脚满蓄力跳到对岸岛', landed2 && st2.terrain === 0 && st2.pos.x > 2.6, 'x=' + st2.pos.x.toFixed(2) + ' terrain=' + st2.terrain);
+check('黏脚满蓄力跳到对岸岛', landed2 && st2.terrain === 0 && st2.pos.x > tk2.x + 1.2, 'x=' + st2.pos.x.toFixed(2) + ' terrain=' + st2.terrain);
 
 // 轻快满蓄力跳沟应落水并回岸（只扣 2 秒）
 await api('teleport', tk2.x, tk2.z);
@@ -207,11 +212,11 @@ await waitFor(async () => (await getState()).charge >= 0.98, 6000, '蓄满力');
 await api('endCharge');
 const splashed = await waitFor(async () => {
   const st = await getState();
-  return st.dying > 0 || (st.grounded && st.pos.x < 1.2 && st.time > tBefore + 1.5);
+  return st.dying > 0 || (st.grounded && st.pos.x <= tk2.x + 0.05 && st.time > tBefore + 1.5);
 }, 6000, '轻快跳沟落水');
 const respawned = await waitFor(async () => {
   const st = await getState();
-  return st.grounded && st.dying === 0 && st.pos.x < 1.2 && st.terrain === 0;
+  return st.grounded && st.dying === 0 && st.pos.x <= tk2.x + 0.05 && st.terrain === 0;
 }, 6000, '落水后回岸');
 let stAfterSplash = await getState();
 check('轻快跳沟落水并回岸', splashed && respawned && stAfterSplash.time >= tBefore + 2, '落水回岸, 计时+' + (stAfterSplash.time - tBefore).toFixed(1) + 's');
@@ -269,7 +274,7 @@ await waitFor(async () => (await getState()).charge >= 0.98, 6000, '蓄满力');
 await api('endCharge');
 const onFar = await waitFor(async () => {
   const st = await getState();
-  return st.grounded && st.dying === 0 && st.terrain === 0 && st.pos.x > 6.0;
+  return st.grounded && st.dying === 0 && st.terrain === 0 && st.pos.x > tk3.x + 1.5;
 }, 6000, '超黏满蓄力跳远岛');
 check('超黏满蓄力跳到远岛', onFar, 'pos=' + JSON.stringify((await getState()).pos));
 
@@ -286,8 +291,11 @@ for (const t of L3.trees) {
     // 可能站的位置被水挡，换角度再试
     for (const sp of [[0, 1.2], [0, -1.2], [1.2, 0], [-1.2, 0]]) {
       if (await api('teleport', t.x + sp[0], t.z + sp[1])) {
-        await api('pressAct');
-        await sleep(3600);
+        for (let pi = 0; pi < 4; pi++) {
+          await api('pressAct');
+          await sleep(320);
+        }
+        await sleep(500);
         if ((await getState()).wood >= target) break;
       }
     }
@@ -312,6 +320,57 @@ await page.waitForFunction(() => !!window.__sticky && window.__sticky.getState()
 const saveReload = await api('getSave');
 check('刷新页面后存档还在', saveReload.unlocked === 3 && !!saveReload.best[3]);
 await page.screenshot({ path: path.join(root, '..', '..', 'tmp', 'sticky-title-final.png') });
+
+console.log('\n== 5b. 自由岛：随便逛逛 / 看海 / 摇木马 ==');
+await page.locator('#freeRoamBtn').click();
+await waitFor(async () => (await getState()).phase === 'playing' && (await getState()).free, 5000, '进入自由岛');
+let fst = await getState();
+check('自由岛进入且隐藏任务卡', fst.free && !(await page.locator('#questCard').isVisible()));
+await page.locator('#preset2').click();
+check('自由岛三档黏度全开', (await getState()).preset === 2);
+// 自由挥砍：原地挥、空挥也行；贴近树自动转身劈中
+const freeLv = await page.evaluate(() => window.SF.FREE);
+await api('teleport', freeLv.axe.x + 0.5, freeLv.axe.z);
+await api('pressAct');
+const gotAxe = await waitFor(async () => (await getState()).held === 'axe', 5000, '自由岛拿斧子');
+check('自由岛能拿斧子', gotAxe);
+await waitFor(async () => (await getState()).grounded && (await getState()).swinging === false, 3000, '等站稳');
+const airRes = await page.evaluate(() => { window.__sticky.pressAct(); return window.__sticky.getState(); });
+check('原地自由挥砍（不走路、空挥也挥）', airRes.job === null && airRes.swinging === true);
+await waitFor(async () => (await getState()).swinging === false, 3000, '等这一刀收势');
+const freeTree = freeLv.trees[1];
+await api('teleport', freeTree.x - 0.65, freeTree.z);
+await api('setYaw', 0);
+await sleep(120);
+await api('pressAct');
+const freeChopped = await waitFor(async () => (await getState()).wood >= 1, 6000, '自由挥砍劈中近处的树');
+check('自由挥砍劈中近处的树（自动转身）', freeChopped);
+const spots = await page.evaluate(() => window.__sticky.freeSpots());
+await api('teleport', spots.pier.x - spots.pier.dirx * 3, spots.pier.z - spots.pier.dirz * 3);
+const pierNear = await waitFor(async () => (await getState()).interact === 'pier', 4000, '栈桥边看海互动');
+check('栈桥边出现看海互动', pierNear, 'interact=' + (await getState()).interact);
+await api('interact');
+const cinemaOn = await waitFor(async () => (await getState()).cinema === true, 4000, '看海镜头');
+check('看海镜头进入', cinemaOn);
+const cinemaHudHidden = await waitFor(() => page.evaluate(() =>
+  document.body.classList.contains('cinema-mode') &&
+  getComputedStyle(document.getElementById('actions')).opacity === '0' &&
+  getComputedStyle(document.getElementById('stickyBar')).opacity === '0'), 2500, '看海收起操作 HUD');
+check('看海时收起操作 HUD', cinemaHudHidden);
+await page.locator('#hintBar').click();
+const cinemaOff = await waitFor(async () => (await getState()).cinema === false, 4000, '起身');
+check('点提示条起身回到自由漫游', cinemaOff);
+await api('teleport', spots.horse.x + 0.9, spots.horse.z);
+const horseNear = await waitFor(async () => (await getState()).interact === 'horse', 4000, '木马互动');
+fst = await getState();
+check('木马边出现摇木马互动', horseNear, 'interact=' + fst.interact);
+await api('interact');
+await sleep(400);
+check('摇木马后仍正常游玩', (await getState()).phase === 'playing');
+await api('backToMenu');
+await sleep(300);
+check('自由岛返回选关界面', await page.locator('#overlayStart').isVisible());
+await page.close();
 
 console.log('\n== 6. 手机竖屏 390×844 布局/触摸 ==');
 const mctx = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 });
@@ -351,7 +410,12 @@ check('手机按钮都 ≥ 44px', layout.small.length === 0, layout.small.join('
 check('手机页面不横向溢出', !layout.overflow);
 // 触摸点地走
 const mp0 = await mpage.evaluate(() => window.__sticky.getState().pos);
-const mscr = await mpage.evaluate(() => window.__sticky.worldToScreen(1.2, 0.02, 1.6));
+const mscr = await mpage.evaluate(() => {
+  const st = window.__sticky.getState();
+  const lv = window.SF.LEVELS[st.level - 1];
+  const fx = -Math.sin(lv.spawn.face), fz = -Math.cos(lv.spawn.face);
+  return window.__sticky.worldToScreen(st.pos.x + fx * 2.4, 0.02, st.pos.z + fz * 2.4);
+});
 await mpage.touchscreen.tap(mscr.x, mscr.y);
 await mpage.waitForTimeout(1800);
 const mp1 = await mpage.evaluate(() => window.__sticky.getState().pos);
@@ -359,7 +423,136 @@ check('手机触摸点地能移动', Math.hypot(mp1.x - mp0.x, mp1.z - mp0.z) > 
 await mpage.screenshot({ path: path.join(root, '..', '..', 'tmp', 'sticky-m-play.png') });
 await mctx.close();
 
-check('桌面/手机均无页面错误', errors.length === 0 && merrors.length === 0, errors.concat(merrors).slice(0, 3).join(' | '));
+console.log('\n== 7. 手机横屏 844×390 布局/摇杆 ==');
+const lctx = await browser.newContext({ viewport: { width: 844, height: 390 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 });
+const lpage = await lctx.newPage();
+const lerrors = [];
+lpage.on('pageerror', (e) => lerrors.push(e.message));
+await lpage.goto(url);
+await lpage.waitForFunction(() => !!window.__sticky && window.__sticky.getState().phase === 'menu', null, { timeout: 15000 });
+const startFit = await lpage.evaluate(() => {
+  const list = document.getElementById('levelList');
+  const cols = getComputedStyle(list).gridTemplateColumns.split(' ').filter(Boolean).length;
+  const help = document.querySelector('.help-line').getBoundingClientRect();
+  return {
+    overflow: document.documentElement.scrollWidth > window.innerWidth + 1,
+    cards: document.querySelectorAll('.level-card').length,
+    cols,
+    fits: document.getElementById('overlayStart').scrollHeight <= window.innerHeight + 2,
+    helpBottom: help.bottom
+  };
+});
+check('横屏开始界面不横向溢出', !startFit.overflow);
+check('横屏选关三张卡一行', startFit.cols === 3 && startFit.cards === 3, 'cols=' + startFit.cols);
+check('横屏开始界面一屏放下', startFit.fits && startFit.helpBottom <= 390, 'helpBottom=' + startFit.helpBottom.toFixed(0));
+await lpage.locator('.level-card').nth(0).tap();
+await lpage.waitForFunction(() => window.__sticky.getState().phase === 'playing', null, { timeout: 5000 });
+await lpage.waitForTimeout(600);
+const lstate0 = await lpage.evaluate(() => window.__sticky.getState());
+check('横屏手机默认镜头按手机拉远 8.2', Math.abs(lstate0.cam.dist - 8.2) < 0.01, 'dist=' + lstate0.cam.dist);
+const llayout = await lpage.evaluate(() => {
+  const ids = ['questCard', 'topRight', 'hintBar', 'stickyBar', 'actions', 'joy'];
+  const rects = {};
+  ids.forEach((id) => {
+    const r = document.getElementById(id).getBoundingClientRect();
+    rects[id] = { x: r.x, y: r.y, w: r.width, h: r.height, r: r.right, b: r.bottom };
+  });
+  function overlap(a, b) {
+    return !(a.r <= b.x || b.r <= a.x || a.b <= b.y || b.b <= a.y);
+  }
+  const pairs = [];
+  for (let i = 0; i < ids.length; i++) for (let j = i + 1; j < ids.length; j++) {
+    if (overlap(rects[ids[i]], rects[ids[j]])) pairs.push(ids[i] + '×' + ids[j]);
+  }
+  const small = [];
+  document.querySelectorAll('#hud button').forEach((b) => {
+    const r = b.getBoundingClientRect();
+    if (r.width < 44 || r.height < 44) small.push(b.id + ':' + Math.round(r.width) + 'x' + Math.round(r.height));
+  });
+  const joyEl = document.getElementById('joy');
+  const joyVisible = getComputedStyle(joyEl).display !== 'none' && rects.joy.w >= 88 && rects.joy.h >= 88;
+  return { pairs, small, overflow: document.documentElement.scrollWidth > window.innerWidth + 1, joyVisible, rects };
+});
+check('横屏 HUD 各块不重叠', llayout.pairs.length === 0, llayout.pairs.join(', ') || 'ok');
+check('横屏按钮都 ≥ 44px', llayout.small.length === 0, llayout.small.join(', ') || 'ok');
+check('横屏页面不横向溢出', !llayout.overflow);
+check('横屏出现走路摇杆', llayout.joyVisible);
+const jr = llayout.rects.joy;
+const jx = jr.x + jr.w / 2;
+const jy = jr.y + jr.h / 2;
+const lp0 = await lpage.evaluate(() => window.__sticky.getState().pos);
+await lpage.mouse.move(jx, jy);
+await lpage.mouse.down();
+await lpage.mouse.move(jx, jy - 24, { steps: 4 });
+await lpage.waitForTimeout(1200);
+const midJoy = await lpage.evaluate(() => window.__sticky.getState());
+await lpage.mouse.up();
+await lpage.waitForTimeout(180);
+const afterJoy = await lpage.evaluate(() => window.__sticky.getState());
+const jmoved = Math.hypot(afterJoy.pos.x - lp0.x, afterJoy.pos.z - lp0.z);
+check('摇杆往上推能走路', jmoved > 0.3 && midJoy.joy.on === true, '移动 ' + jmoved.toFixed(2) + 'm joy=' + JSON.stringify(midJoy.joy));
+check('松手摇杆自动回中', afterJoy.joy.on === false && afterJoy.joy.x === 0 && afterJoy.joy.y === 0);
+await lpage.evaluate(() => window.__sticky.backToMenu());
+await sleep(200);
+await lpage.locator('#freeRoamBtn').tap();
+await lpage.waitForFunction(() => window.__sticky.getState().phase === 'playing' && window.__sticky.getState().free, null, { timeout: 5000 });
+await lpage.waitForTimeout(300);
+const lfree = await lpage.evaluate(() => {
+  const ids = ['topRight', 'hintBar', 'stickyBar', 'actions', 'joy'];
+  const rects = {};
+  ids.forEach((id) => {
+    const r = document.getElementById(id).getBoundingClientRect();
+    rects[id] = { x: r.x, y: r.y, r: r.right, b: r.bottom };
+  });
+  function overlap(a, b) { return !(a.r <= b.x || b.r <= a.x || a.b <= b.y || b.b <= a.y); }
+  const pairs = [];
+  for (let i = 0; i < ids.length; i++) for (let j = i + 1; j < ids.length; j++) {
+    if (overlap(rects[ids[i]], rects[ids[j]])) pairs.push(ids[i] + '×' + ids[j]);
+  }
+  return {
+    questHidden: getComputedStyle(document.getElementById('questCard')).display === 'none',
+    hintTop: rects.hintBar.y,
+    pairs
+  };
+});
+check('横屏自由岛任务卡隐藏、提示条在顶部', lfree.questHidden && lfree.hintTop < 20, 'hintTop=' + lfree.hintTop.toFixed(0));
+check('横屏自由岛 HUD 不重叠', lfree.pairs.length === 0, lfree.pairs.join(', ') || 'ok');
+// 手机横屏：按住【砍】连劈（一次按住，不用连点）
+const freeLv2 = await lpage.evaluate(() => window.SF.FREE);
+await lpage.evaluate(({ x, z }) => window.__sticky.teleport(x, z), { x: freeLv2.axe.x + 0.4, z: freeLv2.axe.z });
+await lpage.locator('#actBtn').tap();
+await lpage.waitForFunction(() => window.__sticky.getState().held === 'axe', null, { timeout: 4000 });
+const ft = freeLv2.trees[0];
+await lpage.evaluate(({ x, z }) => window.__sticky.teleport(x, z), { x: ft.x - 0.65, z: ft.z });
+await sleep(150);
+const abox = await lpage.locator('#actBtn').boundingBox();
+await lpage.mouse.move(abox.x + abox.width / 2, abox.y + abox.height / 2);
+await lpage.mouse.down();
+const heldChop = await waitFor(async () => (await lpage.evaluate(() => window.__sticky.getState())).wood >= 2, 15000, '按住砍连劈');
+await lpage.mouse.up();
+check('横屏按住【砍】能连劈', heldChop, 'wood=' + (await lpage.evaluate(() => window.__sticky.getState())).wood);
+// 看海：收起操作 HUD，点屏幕起身
+const fspots = await lpage.evaluate(() => window.__sticky.freeSpots());
+await lpage.evaluate(({ x, z }) => window.__sticky.teleport(x, z), { x: fspots.pier.x - fspots.pier.dirx * 3, z: fspots.pier.z - fspots.pier.dirz * 3 });
+await lpage.waitForFunction(() => window.__sticky.getState().interact === 'pier', null, { timeout: 4000 });
+await lpage.locator('#hintBar').tap();
+await lpage.waitForFunction(() => window.__sticky.getState().cinema === true, null, { timeout: 4000 });
+const cinemaHudHidden2 = await waitFor(async () => {
+  const ui = await lpage.evaluate(() => ({
+    cls: document.body.classList.contains('cinema-mode'),
+    act: getComputedStyle(document.getElementById('actions')).opacity,
+    joy: getComputedStyle(document.getElementById('joy')).pointerEvents
+  }));
+  return ui.cls && ui.act === '0' && ui.joy === 'none';
+}, 2500, '横屏看海收起操作 HUD');
+check('横屏看海收起操作 HUD', cinemaHudHidden2);
+await lpage.touchscreen.tap(422, 200);
+const cinemaTapOff = await waitFor(async () => (await lpage.evaluate(() => window.__sticky.getState())).cinema === false, 3000, '点屏幕起身');
+check('横屏看海点屏幕起身', cinemaTapOff);
+await lpage.screenshot({ path: path.join(root, '..', '..', 'tmp', 'sticky-landscape.png') });
+await lctx.close();
+
+check('桌面/手机均无页面错误', errors.length === 0 && merrors.length === 0 && lerrors.length === 0, errors.concat(merrors, lerrors).slice(0, 3).join(' | '));
 
 console.log('\n结果: ' + pass + ' passed, ' + fail + ' failed');
 await browser.close();

@@ -7,6 +7,11 @@
   var master = null;
   var sfxBus = null;
   var ambBus = null;
+  var musicBus = null;
+  var musicTimer = null;
+  var musicNext = 0;
+  var musicBar = 0;
+  var musicStarted = false;
   var muted = false;
   var lastStep = 0;
   var chargeOsc = null;
@@ -73,8 +78,9 @@
       var t = now();
       if (t - lastStep < 0.09) return;
       lastStep = t;
-      noise({ dur: 0.05, gain: 0.05, freq: 320, freqEnd: 160 });
-      tone({ freq: 110, freqEnd: 70, dur: 0.06, gain: 0.035, type: 'sine' });
+      var p = 0.92 + Math.random() * 0.18;
+      noise({ dur: 0.05, gain: 0.05, freq: 320 * p, freqEnd: 160 * p });
+      tone({ freq: 110 * p, freqEnd: 70 * p, dur: 0.06, gain: 0.035, type: 'sine' });
     },
     jump: function () {
       tone({ freq: 300, freqEnd: 780, dur: 0.16, gain: 0.09, type: 'sine' });
@@ -89,9 +95,33 @@
       noise({ dur: 0.45, gain: 0.14, freq: 1400, freqEnd: 220, filter: 'bandpass', q: 0.7 });
       tone({ freq: 420, freqEnd: 140, dur: 0.32, gain: 0.07, type: 'sine' });
     },
+    swing: function () {
+      if (!ctx) return;
+      var t0 = now();
+      var src = ctx.createBufferSource();
+      src.buffer = makeNoiseBuffer(0.22);
+      var bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.Q.value = 1.4;
+      bp.frequency.setValueAtTime(520, t0);
+      bp.frequency.exponentialRampToValueAtTime(1900, t0 + 0.14);
+      var g = envGain(t0, 0.03, 0.2, 0.055);
+      src.connect(bp);
+      bp.connect(g);
+      g.connect(sfxBus);
+      src.start(t0);
+      src.stop(t0 + 0.24);
+    },
+    squeak: function () {
+      tone({ freq: 640, freqEnd: 900, dur: 0.12, gain: 0.05, type: 'triangle' });
+      tone({ freq: 920, freqEnd: 560, dur: 0.14, gain: 0.04, type: 'sine', when: 0.14 });
+      tone({ freq: 620, freqEnd: 860, dur: 0.12, gain: 0.045, type: 'triangle', when: 0.3 });
+    },
     chop: function () {
-      noise({ dur: 0.07, gain: 0.12, freq: 1800, freqEnd: 500 });
-      tone({ freq: 170, freqEnd: 90, dur: 0.09, gain: 0.1, type: 'square' });
+      var p = 0.9 + Math.random() * 0.22;
+      noise({ dur: 0.07, gain: 0.13, freq: 1800 * p, freqEnd: 480 * p });
+      tone({ freq: 175 * p, freqEnd: 88 * p, dur: 0.1, gain: 0.1, type: 'square' });
+      noise({ dur: 0.16, gain: 0.045, freq: 900, freqEnd: 260, filter: 'bandpass', q: 0.9, when: 0.01 });
     },
     treefall: function () {
       noise({ dur: 0.5, gain: 0.1, freq: 700, freqEnd: 90 });
@@ -155,6 +185,38 @@
     lfo2.start();
   }
 
+  function startSurf() {
+    if (!ctx) return;
+    // 远处涌浪：慢速起伏的带通噪声
+    var src = ctx.createBufferSource();
+    src.buffer = makeNoiseBuffer(6);
+    src.loop = true;
+    var bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.value = 420;
+    bp.Q.value = 0.35;
+    var g = ctx.createGain();
+    g.gain.value = 0.02;
+    var lfo = ctx.createOscillator();
+    lfo.frequency.value = 0.09;
+    var lfoGain = ctx.createGain();
+    lfoGain.gain.value = 0.022;
+    lfo.connect(lfoGain);
+    lfoGain.connect(g.gain);
+    var lfo2 = ctx.createOscillator();
+    lfo2.frequency.value = 0.055;
+    var lfo2Gain = ctx.createGain();
+    lfo2Gain.gain.value = 120;
+    lfo2.connect(lfo2Gain);
+    lfo2Gain.connect(bp.frequency);
+    src.connect(bp);
+    bp.connect(g);
+    g.connect(ambBus);
+    src.start();
+    lfo.start();
+    lfo2.start();
+  }
+
   function scheduleBird() {
     if (!ctx) return;
     clearTimeout(birdTimer);
@@ -194,6 +256,92 @@
     }, 3200 + Math.random() * 4500);
   }
 
+  // ---- 轻尤克里里 BGM（程序化，走主静音）----
+  var UKE = {
+    bpm: 86,
+    // 尤克里里 GCEA 定弦的和弦按法（弦频 Hz）
+    chords: {
+      C:  { notes: [392.00, 261.63, 329.63, 523.25], root: 130.81 },
+      G:  { notes: [392.00, 293.66, 392.00, 493.88], root: 98.00 },
+      Am: { notes: [440.00, 261.63, 329.63, 440.00], root: 110.00 },
+      F:  { notes: [440.00, 261.63, 349.23, 440.00], root: 87.31 }
+    },
+    order: ['C', 'G', 'Am', 'F', 'C', 'G', 'F', 'C'],
+    // 8 个八分音符位：dir 1 下扫 / -1 上扫 / 0 空；vel 是力度
+    strum: [
+      { dir: 1, vel: 0.95 }, { dir: 0, vel: 0 }, { dir: 1, vel: 0.72 }, { dir: -1, vel: 0.5 },
+      { dir: 0, vel: 0 }, { dir: -1, vel: 0.46 }, { dir: 1, vel: 0.78 }, { dir: -1, vel: 0.42 }
+    ]
+  };
+
+  function pluckNote(freq, t0, dur, peak, bright) {
+    var g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.linearRampToValueAtTime(peak, t0 + 0.006);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    var o1 = ctx.createOscillator();
+    o1.type = 'triangle';
+    o1.frequency.setValueAtTime(freq, t0);
+    o1.connect(g);
+    var o2 = ctx.createOscillator();
+    o2.type = 'sine';
+    o2.frequency.setValueAtTime(freq * 2, t0);
+    var g2 = ctx.createGain();
+    g2.gain.value = bright === undefined ? 0.22 : bright;
+    o2.connect(g2);
+    g2.connect(g);
+    g.connect(musicBus);
+    o1.start(t0);
+    o2.start(t0);
+    o1.stop(t0 + dur + 0.05);
+    o2.stop(t0 + dur + 0.05);
+  }
+
+  function scheduleMusic() {
+    if (!ctx || !musicBus) return;
+    var beat = 60 / UKE.bpm;
+    var slot = beat / 2;
+    var barLen = beat * 4;
+    var horizon = now() + 0.8;
+    if (musicNext < now()) musicNext = now() + 0.08;
+    while (musicNext < horizon) {
+      var chord = UKE.chords[UKE.order[musicBar % UKE.order.length]];
+      for (var s = 0; s < UKE.strum.length; s++) {
+        var st = UKE.strum[s];
+        if (!st.dir) continue;
+        var t0 = musicNext + s * slot + Math.random() * 0.012;
+        var accent = (s === 0 || s === 2) ? 1 : 0.82;
+        for (var i = 0; i < chord.notes.length; i++) {
+          var idx = st.dir > 0 ? i : chord.notes.length - 1 - i;
+          if (st.dir < 0 && idx === 0) continue;
+          pluckNote(chord.notes[idx], t0 + i * 0.014, 0.55 + (s === 0 ? 0.35 : 0), 0.045 * st.vel * accent, 0.22);
+        }
+      }
+      // 低音轻拨：第 1、3 拍
+      pluckNote(chord.root, musicNext + 0.01, 1.5, 0.05, 0.08);
+      pluckNote(chord.root, musicNext + beat * 2 + 0.01, 1.1, 0.034, 0.08);
+      musicNext += barLen;
+      musicBar++;
+    }
+  }
+
+  function startMusic() {
+    if (!ctx || musicStarted) return;
+    musicStarted = true;
+    musicBus = ctx.createGain();
+    musicBus.gain.value = 0.55;
+    var lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = 2800;
+    lp.Q.value = 0.4;
+    musicBus.connect(lp);
+    lp.connect(master);
+    musicNext = now() + 0.35;
+    musicBar = 0;
+    scheduleMusic();
+    musicTimer = setInterval(scheduleMusic, 160);
+  }
+
   var Audio = {
     init: function () {
       if (ctx) {
@@ -218,6 +366,8 @@
       ambBus.gain.value = muted ? 0 : 1;
       ambBus.connect(master);
       startHiss();
+      startSurf();
+      startMusic();
       if (!started) {
         started = true;
         scheduleBird();

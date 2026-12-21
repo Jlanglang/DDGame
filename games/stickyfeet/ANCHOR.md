@@ -1,5 +1,5 @@
 # stickyfeet · 黏脚小岛 · 锚点表
-> 2026-12-14 重制（v2）；2026-12-20 氛围扩图 + 细节轮 + 自由岛/昼夜/有机地形重写；2026-12-21 P1 自由岛收集闭环/落点预览/镜头遮挡/夜间/小互动。改这个游戏先读这一份。旧「黏脚走路原型」归档在 games/stickyfeet-old/（也在 git 历史里）。
+> 2026-12-14 重制（v2）；2026-12-20 氛围扩图 + 细节轮 + 自由岛/昼夜/有机地形重写；2026-12-21 P1 自由岛收集闭环/落点预览/镜头遮挡/夜间/小互动；2026-12-21 手机横竖屏切换按钮（整页旋转强制横/竖屏）。改这个游戏先读这一份。旧「黏脚走路原型」归档在 games/stickyfeet-old/（也在 git 历史里）。
 
 ## 一句话（什么游戏）
 3D 小岛：小探险家的脚会黏地，三档黏度（轻快 / 黏脚 / 超黏）决定走得快慢和蓄力跳远近。
@@ -11,15 +11,15 @@
 ## 文件分工
 | 文件 | 行数 | 管什么 |
 |---|---|---|
-| `index.html` | 953 | 页面骨架 + 全部 CSS + HUD/选关/结算/暂停 DOM；自由岛按钮 `#freeRoamBtn` + 小岛小事清单 `#freeCard`；`.free-mode` 隐藏任务卡/计时；`.cinema-mode` 看海收起操作 HUD；手机横屏 HUD 重排 + 左下摇杆 `#joy`；脚本带 `?v=10` |
+| `index.html` | 999 | 页面骨架 + 全部 CSS + HUD/选关/结算/暂停 DOM；自由岛按钮 `#freeRoamBtn` + 小岛小事清单 `#freeCard`；`.free-mode` 隐藏任务卡/计时；`.cinema-mode` 看海收起操作 HUD；手机横屏 HUD 重排 + 左下摇杆 `#joy`；横竖屏切换按钮 `#orientBtn`；窄屏/横屏样式靠 `html.sf-narrow` / `html.sf-landscape` / `html.sf-rot-cw|ccw` class（不是媒体查询）；脚本带 `?v=11` |
 | `src/config.js` | 371 | 不依赖 THREE 的纯数据：`PRESETS`、`JUMP`、`SWING`、`CHAR_SCALE`、`LEVELS`（3 关）、`SF.FREE`（自由岛：4 岛/10 树/6 星，worldLimit 26）、`SF.TOD_KEYS`+`SF.timePalette(tod)`（昼夜调色板：太阳/月亮、光色光强、雾、天空三段色、水色、云色、night）、地形查询、跳跃预测、`defaultSave` |
 | `src/audio.js` | 431 | `SF.Audio`：程序化 SFX（`swing` 风声/`chop` 随机音高/`squeak` 木马/`boing` 蘑菇/`meow` 猫/`creak` 路牌/`step` 等）+ 海浪底噪 `startHiss` + 涌浪 `startSurf` + 鸟叫 + 尤克里里 BGM；`setMuted` 控 master |
 | `src/character.js` | 723 | `SF.createCharacter`：探险家造型、软绳腿（按 `CHAR_SCALE` 缩）、蓄力环、拿斧子、三拍挥砍（起手→劈下→收势）+ `swingFx` 拖尾 + 围巾飘 |
 | `src/world.js` | 2169 | `SF.createWorld`：有机岸线岛屿、天空/水面 shader（新增月光带）、营地和猫/篝火/路牌/摇摇马/栈桥、猫跟随 `petCat`、篝火火星 `embers`+`pokeCampfire`、烟花 `burstFirework`、踩蘑菇弹跳、路牌晃、萤火虫跟随+`setLitBoost`；`update()` 返回装饰事件 `events`（`mushroom`/`sign`）；`setPalette` |
-| `src/game.js` | 2193 | 玩法与流程：状态机、输入（键盘/画布/摇杆 `bindJoystick`→`inputAxis`、按住砍 `actHold`）、镜头 `updateCamera`（含地形/树冠遮挡自动收近）、`predictLanding`/`landPreview` 落点预览、小岛小事 `freeTasks`/`markFreeTask`/`updateFreeCardUI`、6 星庆祝 `startFreeStarCelebration`、自由岛互动（栈桥/木马/猫/篝火）、UI、存档、`window.__sticky` |
+| `src/game.js` | 2318 | 玩法与流程：状态机、输入（键盘/画布/摇杆 `bindJoystick`→`inputAxis`、按住砍 `actHold`）、横竖屏 `computeView`/`applyOrient`/`toLogical`（逻辑视口 + 整页旋转）、镜头 `updateCamera`（含地形/树冠遮挡自动收近）、`predictLanding`/`landPreview` 落点预览、小岛小事 `freeTasks`/`markFreeTask`/`updateFreeCardUI`、6 星庆祝 `startFreeStarCelebration`、自由岛互动（栈桥/木马/猫/篝火）、UI、存档、`window.__sticky` |
 | `docs/设计.md` | — | 设计一页纸 + 第 8/9/10 节（氛围/细节/自由岛与昼夜）+ 第 11 节自由挥砍 + 第 12 节手机横屏/摇杆 + 第 13 节 P1 自由岛收集/落点/镜头/夜间/小互动 |
 | `test-logic.mjs` | — | 59 项纯逻辑（vm 跑 config.js） |
-| `test-browser.mjs` | — | 84 项无头浏览器实测：三关通关/跳跃/落水/存档/手机竖屏及自由岛清单布局 + 自由岛自由挥砍/看海/摇木马/小岛小事 6 项/6 星庆祝/落点预览/镜头遮挡/蘑菇路牌 + 手机横屏布局/摇杆/按住连劈/看海点屏起身 |
+| `test-browser.mjs` | — | 96 项无头浏览器实测：三关通关/跳跃/落水/存档/手机竖屏及自由岛清单布局 + 自由岛自由挥砍/看海/摇木马/小岛小事 6 项/6 星庆祝/落点预览/镜头遮挡/蘑菇路牌 + 手机横屏布局/摇杆/按住连劈/看海点屏起身 + 横竖屏切换按钮（竖屏→强制横屏旋转/点地/摇杆/切回/刷新保留，横屏→强制竖屏） |
 | `thumbnail.png` | 900×563 | 首页卡片缩略图 |
 
 ## 状态与主循环
@@ -42,7 +42,8 @@
 | 角色大小 | `config.js:13` `SF.CHAR_SCALE = 0.72`（rig/脚/绳/光环/拖尾/REST/释放距离按 K 缩；手持斧头 ×1/K 保持世界大小） |
 | 挥砍节奏/动作 | `config.js:45` `SF.SWING`（DUR 0.44 / HIT_AT 0.22）；`game.js` `pressAct`→`freeSwing()`（原地自由挥：`nearestTreeInReach(2.2)` 自动转身、`findTreeInFront(2.3, 0.2)` 命中帧判定、连按 `swingQueued` 接刀；点树/`updateJob` 仍走 `strike(tree)` job 砍）；姿态 `character.js`「挥砍姿态」段（直劈/斜抡两种 + `swingVar` 随机偏摆）；拖尾 `swingFx`；命中 `resolveChopHit` |
 | 角色/镜头参数 | `game.js:204` `startLevel`（pitch 0.46）；`defaultCamDist`（桌面 7.0 / 手机 8.2；横屏触屏也按手机，靠 `detectTouchUI()` + 视口高度判）；捏合/滚轮 clamp 3.0–12 |
-| 手机横屏布局/摇杆 | `index.html`「手机横屏」media query（`(orientation: landscape) and (max-height: 560px) and (hover: none) and (pointer: coarse)`，含 640px 以下再压缩）；`#joy`/`#joyKnob` + `game.js` `bindJoystick`/`inputAxis`/`resetJoy`；摇杆相对镜头方向走路（同 `camDirFromKeys`），只认第一根 pointer |
+| 手机横屏布局/摇杆 | `index.html` `html.sf-landscape` / `html.sf-landscape-sm` 规则（JS 在 `computeView` 里判：触屏 + 物理横屏 + 高 ≤560，宽 ≤640 再压缩）；`#joy`/`#joyKnob` + `game.js` `bindJoystick`/`inputAxis`/`resetJoy`；摇杆相对镜头方向走路（同 `camDirFromKeys`），只认第一根 pointer |
+| 横竖屏切换按钮 | `index.html` `#orientBtn`（`on-touch` 才显示，`body.in-game` 时挪到右上状态栏下面）+ `html.sf-rot-cw` / `html.sf-rot-ccw` 整页旋转 CSS（`--sf-vw/--sf-vh` 物理视口）；`game.js` `readOrientPref`/`isHandheld`/`computeView`/`toLogical`/`syncOrientBtn`/`applyOrient`；按钮点击在 `bindButtons`：`orientPref = view.landscape ? 'portrait' : 'landscape'` 存 `localStorage['stickyfeet.v2.orient']` 再 `onResize()`；竖屏按「横屏」→ 物理竖屏 + `landscape` 强制 → `rot='cw'`、逻辑视口 844×390；横屏按「竖屏」→ `rot='ccw'` |
 | 按住【砍】连劈 | `game.js` `actHold`：`actBtn` pointerdown 记 id + `on = held==='axe'`，`updatePlaying` 里 `actHold.on && !charging && chopT<=0` 自动 `freeSwing()`；松手/失焦/暂停/换关 `resetActHold()`。只对按住时已持斧生效（按住【拿】不会到斧子后自动砍） |
 | 看海收起 HUD | `index.html` `.cinema-mode` CSS（隐藏/禁用 `#stickyBar`/`#actions`/`#joy`/`#topRight`，只留 `#hintBar`）；`game.js` `enterCinema`/`exitCinema`/`startLevel`/`backToMenu`/`teleport` 同步 `body.classList.toggle('cinema-mode')`；`handleTap` 在 cinema 时直接 `doInteract()` 起身 |
 | 自由岛互动 | `game.js` `updateFreeInteract`（都按最近 1.9m 选：栈桥入口 = pierSeat - dir*3.0、木马、猫 `world.catPos`、篝火 `world.campfirePos`）、`doInteract`（木马→`rockHorse`+记清单；猫→`petCat`+`meow`；火→`pokeCampfire`+记清单）、`enterCinema`/`exitCinema`/`updateCinemaCamera` |
@@ -75,12 +76,13 @@
 
 ## 测试
 - `node games/stickyfeet/test-logic.mjs` — 59/0。
-- `node games/stickyfeet/test-browser.mjs` — 84/0（需 playwright-core + Chrome，找不到会 SKIP）：三关通关/跳沟高台远岛/落水存档/手机竖屏布局 + 自由岛进入/隐藏任务卡/三档开放/栈桥看海进入与 HUD 收起（含 freeCard）/点提示条起身/摇木马/回选关 + 5c 小岛小事清单/6 星庆祝/落点预览/猫跟随/蘑菇路牌/镜头遮挡恢复 + 手机竖屏自由岛清单不压提示条 + 手机横屏 844×390 布局/摇杆/自由岛横屏/按住连劈/点屏幕起身。桌面 page 在 5b 后关闭，省得两个 WebGL 页面抢软件渲染 CPU 导致后面超时。
-调试口 `window.__sticky` 新增：`interact`（触发当前互动）、`freeSpots()`（pier/horse/cat/fire/mushrooms/sign）、`setTod(t)`；`getState()` 带 `free/cinema/interact/tod/cam/joy/preview/freeTasks/freeStarDone/camActual/decor`。
+- `node games/stickyfeet/test-browser.mjs` — 96 项（需 playwright-core + Chrome，找不到会 SKIP）：三关通关/跳沟高台远岛/落水存档/手机竖屏布局 + 自由岛进入/隐藏任务卡/三档开放/栈桥看海进入与 HUD 收起（含 freeCard）/点提示条起身/摇木马/回选关 + 5c 小岛小事清单/6 星庆祝/落点预览/猫跟随/蘑菇路牌/镜头遮挡恢复 + 手机竖屏自由岛清单不压提示条 + 手机横屏 844×390 布局/摇杆/自由岛横屏/按住连劈/点屏幕起身 + 第 8 节横竖屏切换按钮。桌面 page 在 5b 后关闭，省得两个 WebGL 页面抢软件渲染 CPU 导致后面超时。**已知旧用例失败（2026-12-21 在未改动 HEAD worktree 同样失败）：「超黏满蓄力跳到远岛」落点差 0.02m 落水、「6 颗星集齐触发庆祝」超时；「猫跟随」偶发超时——待查，与横竖屏改动无关。**
+调试口 `window.__sticky` 新增：`interact`（触发当前互动）、`freeSpots()`（pier/horse/cat/fire/mushrooms/sign）、`setTod(t)`、`viewInfo()`（逻辑宽高/rot/landscape/narrow/orient/物理宽高）、`logicalToClient(x,y)`、`setOrient(pref)`；`getState()` 带 `free/cinema/interact/tod/cam/joy/preview/freeTasks/freeStarDone/camActual/decor`。
 
 ## 雷区
-- `index.html` 里 5 个脚本都带 `?v=10`，改完要 bump。
-- 手机横屏样式只对触屏横屏生效（media query 带 `(hover: none) and (pointer: coarse)`，不要删）；横屏 HUD/摇杆位置改完跑 `test-browser.mjs` 第 6/7 节的重叠与 44px 检查。横屏触屏的默认镜头距离不能只看 `innerWidth < 760`（横屏宽度 > 760，会误判桌面）。
+- `index.html` 里 5 个脚本都带 `?v=11`，改完要 bump。
+- 窄屏/横屏样式不再是媒体查询，而是 `html.sf-narrow` / `html.sf-landscape` / `html.sf-landscape-sm`（`applyOrient()` 在 `boot`/`onResize`/按钮点击时加）；**别把 class 选择器改回媒体查询**（整页旋转时物理宽高和逻辑宽高相反，媒体查询会判错）。横屏 HUD/摇杆位置改完跑 `test-browser.mjs` 第 6/7/8 节的重叠与 44px 检查。横屏触屏的默认镜头距离不能只看 `innerWidth < 760`（横屏宽度 > 760，会误判桌面）。
+- 强制旋转（`sf-rot-cw`/`sf-rot-ccw`）时：`window.innerWidth/innerHeight` 是物理视口，**游戏里所有视口尺寸用 `view.w/view.h`**，指针/摇杆坐标先用 `toLogical(e.clientX, e.clientY)` 换算；新加任何用 `clientX/Y` 或 `getBoundingClientRect` 算游戏逻辑坐标的输入都要走 `toLogical`（DOM 按钮/摇杆圆心的 bbox 中心再用 `toLogical` 换）。`renderer.setSize`/`camera.aspect` 必须走 `view`。`#orientBtn` 在 `body.in-game` 时挂在右上状态栏下面，改 `#topRight`/`#hintBar` 位置别压到它。
 - `cinema-mode` 类在 `enterCinema` 加、`exitCinema`/`startLevel`/`backToMenu`/`teleport` 去（同时收起 `#freeCard`）；`actHold` 在 `startLevel`/`backToMenu`/`openMenu`/blur 都要 `resetActHold()`，别留吸住的连劈。
 - **自由挥砍**：`pressAct` 持斧时不再建 chop job/自动走过去；`freeSwing` 命中帧按当前位置/朝向判定（防止隔水砍：`canWalkStraight` 必须为真），别改回「按一下自动找远处的树」。`state.chopFree/swingQueued/swingStyle/swingVar` 在 startLevel/teleport/splash/pressDrop/enterCinema 都要清。测试的 `chopTree` 已改成连按 `pressAct` 接力（0.44s 一刀），别改回只按一次。
 - 自由岛 `state.levelId='free'`，`level.id` 是字符串 `'free'`：`world.js` 里种子/海鸥半径/踏脚石相位用 `seedBase = level.free ? 31 : level.id`，蝴蝶数量单独判断——**别再直接拿 `level.id` 算数**（会 NaN）。`level.id === 1/2/3` 的分支不受影响。

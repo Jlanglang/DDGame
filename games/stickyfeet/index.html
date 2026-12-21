@@ -39,6 +39,18 @@
       outline: none;
       z-index: 0;
     }
+    /* 强制横/竖屏：整页按物理视口旋转 90°（cw：竖着拿 → 横屏布局；ccw：横着拿 → 竖屏布局） */
+    html.sf-rot-cw body,
+    html.sf-rot-ccw body {
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: var(--sf-vh, 100vh);
+      height: var(--sf-vw, 100vw);
+      transform-origin: 0 0;
+    }
+    html.sf-rot-cw body { transform: translateX(var(--sf-vw, 100vw)) rotate(90deg); }
+    html.sf-rot-ccw body { transform: translateY(var(--sf-vh, 100vh)) rotate(-90deg); }
     .hidden { display: none !important; }
     button { font-family: var(--font); cursor: pointer; }
     button:disabled { cursor: default; }
@@ -123,6 +135,36 @@
     #muteBtn.muted .slash { display: block; }
     #muteBtn.muted .wave { display: none; }
 
+    /* 横竖屏切换按钮：只有手机触屏才显示；游戏中挂在右上状态栏下面 */
+    #orientBtn {
+      display: none;
+      position: fixed;
+      top: calc(max(12px, env(safe-area-inset-top)) + 50px);
+      right: max(12px, env(safe-area-inset-right));
+      z-index: 30;
+      height: 44px;
+      padding: 0 12px;
+      align-items: center;
+      gap: 4px;
+      border: 0;
+      border-radius: 999px;
+      background: var(--card);
+      box-shadow: var(--shadow);
+      color: var(--ink);
+      font-size: 12px;
+      font-weight: 800;
+      touch-action: manipulation;
+    }
+    #orientBtn.on-touch { display: flex; }
+    #orientBtn svg { width: 17px; height: 17px; flex: none; }
+    body:not(.in-game) #orientBtn { top: max(12px, env(safe-area-inset-top)); }
+    html.sf-landscape #orientBtn {
+      top: calc(max(8px, env(safe-area-inset-top)) + 50px);
+      right: max(8px, env(safe-area-inset-right));
+    }
+    html.sf-landscape body:not(.in-game) #orientBtn { top: max(8px, env(safe-area-inset-top)); }
+    .cinema-mode #orientBtn { opacity: 0; pointer-events: none; }
+
     #hintBar {
       position: absolute;
       top: max(18px, env(safe-area-inset-top));
@@ -145,6 +187,8 @@
     #hintBar::before { content: "TIP"; font-size: 10px; letter-spacing: .12em; color: #fff; background: var(--teal); border-radius: 999px; padding: 3px 7px; flex: none; }
     #hintBar.pop { animation: hintPop .32s cubic-bezier(.2, 1.6, .4, 1); }
     @keyframes hintPop { 0% { transform: translateX(-50%) scale(0.85); } 100% { transform: translateX(-50%) scale(1); } }
+    @keyframes hintPopM { 0% { transform: scale(0.9); } 100% { transform: scale(1); } }
+    @keyframes hintPopL { 0% { transform: scale(0.88); } 100% { transform: scale(1); } }
 
     /* 黏度 */
     #stickyBar {
@@ -591,208 +635,201 @@
     #overlayWin { justify-content: flex-end; padding-right: max(24px, 7vw); }
     #overlayWin .panel { margin: 0; }
 
-    /* ---------- 手机 ---------- */
-    @media (max-width: 760px) {
-      #questCard { width: 168px; padding: 9px 10px; border-radius: 16px; }
-      #questName { font-size: 14px; }
-      #questStep { font-size: 10.5px; margin: 3px 0 6px; }
-      .wood-row { font-size: 12px; gap: 6px; }
-      #buildBtn { min-height: 44px; font-size: 13px; margin-top: 7px; }
-      #topRight { gap: 4px; }
-      .pill { height: 40px; padding: 0 8px; font-size: 12px; }
-      .round { width: 44px; height: 44px; }
-      #hintBar {
-        top: 192px;
-        left: 10px;
-        right: 10px;
-        transform: none;
-        max-width: none;
-        justify-content: center;
-        font-size: 12.5px;
-        padding: 8px 12px;
-        border-radius: 16px;
-        white-space: normal;
-      }
-      #hintBar.pop { animation: hintPopM .32s cubic-bezier(.2, 1.6, .4, 1); }
-      @keyframes hintPopM { 0% { transform: scale(0.9); } 100% { transform: scale(1); } }
-      #stickyBar {
-        left: 50%;
-        transform: translateX(-50%);
-        width: min(330px, calc(100vw - 24px));
-        bottom: calc(132px + env(safe-area-inset-bottom));
-        max-width: calc(100vw - 20px);
-        gap: 6px;
-        padding: 6px;
-      }
-      .sticky-cap { display: none; }
-      .preset { min-width: 0; flex: 1; min-height: 46px; padding: 4px 8px; }
-      .preset b { font-size: 14px; }
-      .preset small { font-size: 9px; }
-      #actions { right: 12px; bottom: max(14px, env(safe-area-inset-bottom)); gap: 8px; }
-      #dropBtn { width: 46px; height: 46px; }
-      #jumpBtn { width: 80px; height: 80px; }
-      #actBtn { width: 88px; height: 88px; }
-      #toast { bottom: 236px; }
-      #overlayWin { justify-content: center; padding-right: 14px; }
-      .title { font-size: clamp(42px, 13vw, 64px); }
-      .tagline { font-size: 14px; }
-      .level-list { grid-template-columns: 1fr; gap: 10px; margin-top: 16px; }
-      .level-card {
-        min-height: 0;
-        padding: 12px 14px;
-        display: grid;
-        grid-template-columns: 1fr auto;
-        grid-template-areas: "no stars" "name stars" "sub go";
-        align-items: center;
-        column-gap: 10px;
-        row-gap: 2px;
-      }
-      .lv-no { grid-area: no; }
-      .lv-name { grid-area: name; font-size: 19px; }
-      .lv-sub { grid-area: sub; font-size: 12px; }
-      .lv-stars { grid-area: stars; font-size: 17px; text-align: right; }
-      .lv-best { display: none; }
-      .lv-go { grid-area: go; margin-top: 0; justify-self: end; padding: 6px 12px; font-size: 12px; }
-      .help-line { margin-top: 12px; font-size: 12px; padding: 8px 12px; }
-      .free-roam-btn { margin-top: 12px; min-height: 48px; font-size: 14px; padding: 8px 12px; }
-      #freeCard { width: 168px; padding: 8px 9px; border-radius: 16px; }
-      #fcTitle { font-size: 13px; }
-      .fc-kicker { font-size: 9px; }
-      #freeTaskList { gap: 3px 6px; margin-top: 5px; }
-      .fc-item { font-size: 11px; }
-      .free-mode #hintBar { top: max(112px, calc(env(safe-area-inset-top) + 108px)); }
-      .overlay { padding: 14px; }
+    /* ---------- 手机 / 窄屏：JS 按逻辑视口宽 ≤ 760 加 html.sf-narrow ---------- */
+    html.sf-narrow #questCard { width: 168px; padding: 9px 10px; border-radius: 16px; }
+    html.sf-narrow #questName { font-size: 14px; }
+    html.sf-narrow #questStep { font-size: 10.5px; margin: 3px 0 6px; }
+    html.sf-narrow .wood-row { font-size: 12px; gap: 6px; }
+    html.sf-narrow #buildBtn { min-height: 44px; font-size: 13px; margin-top: 7px; }
+    html.sf-narrow #topRight { gap: 4px; }
+    html.sf-narrow .pill { height: 40px; padding: 0 8px; font-size: 12px; }
+    html.sf-narrow .round { width: 44px; height: 44px; }
+    html.sf-narrow #hintBar {
+      top: 192px;
+      left: 10px;
+      right: 10px;
+      transform: none;
+      max-width: none;
+      justify-content: center;
+      font-size: 12.5px;
+      padding: 8px 12px;
+      border-radius: 16px;
+      white-space: normal;
     }
-    /* ---------- 手机横屏 ---------- */
-    @media (orientation: landscape) and (max-height: 560px) and (hover: none) and (pointer: coarse) {
-      #questCard, #freeCard {
-        top: max(8px, env(safe-area-inset-top));
-        left: max(8px, env(safe-area-inset-left));
-        width: 190px;
-        padding: 7px 9px;
-        border-radius: 14px;
-      }
-      #freeCard { padding: 6px 8px; }
-      .fc-head { gap: 5px; }
-      .fc-kicker { font-size: 9px; }
-      #fcTitle { font-size: 12px; }
-      #fcDone { font-size: 10px; }
-      #freeTaskList { margin-top: 4px; gap: 2px 6px; }
-      .fc-item { font-size: 11px; gap: 3px; }
-      .fc-item::before { width: 10px; height: 10px; font-size: 8px; line-height: 8px; }
-      #questName { font-size: 13px; }
-      #questStep { font-size: 10px; line-height: 1.3; margin: 2px 0 5px; min-height: 0; }
-      .wood-row { font-size: 11px; gap: 5px; }
-      .wood-ico { width: 15px; height: 8px; }
-      #woodBar { margin-top: 4px; height: 6px; }
-      #buildBtn { min-height: 44px; margin-top: 6px; border-radius: 12px; font-size: 12.5px; }
-      #topRight {
-        top: max(8px, env(safe-area-inset-top));
-        right: max(8px, env(safe-area-inset-right));
-        gap: 4px;
-      }
-      .pill { height: 34px; padding: 0 8px; font-size: 12px; }
-      .round { width: 44px; height: 44px; }
-      #hintBar {
-        top: max(8px, env(safe-area-inset-top));
-        left: calc(214px + env(safe-area-inset-left));
-        right: calc(236px + env(safe-area-inset-right));
-        transform: none;
-        max-width: none;
-        justify-content: center;
-        font-size: 11.5px;
-        line-height: 1.3;
-        padding: 6px 10px;
-        border-radius: 14px;
-        white-space: normal;
-      }
-      #hintBar::before { display: none; }
-      #hintBar.pop { animation: hintPopL .32s cubic-bezier(.2, 1.6, .4, 1); }
-      @keyframes hintPopL { 0% { transform: scale(0.88); } 100% { transform: scale(1); } }
-      .free-mode #hintBar { top: max(8px, env(safe-area-inset-top)); }
-      #stickyBar {
-        left: max(10px, env(safe-area-inset-left));
-        bottom: calc(120px + env(safe-area-inset-bottom));
-        transform: none;
-        width: auto;
-        max-width: none;
-        gap: 4px;
-        padding: 4px;
-        border-radius: 14px;
-      }
-      .sticky-cap { display: flex; padding: 0 2px 0 4px; font-size: 9px; }
-      .preset { min-width: 56px; flex: none; min-height: 44px; padding: 2px 6px; border-radius: 11px; }
-      .preset b { font-size: 12px; }
-      .preset small { font-size: 8px; }
-      .preset .lock { font-size: 8px; }
-      #actions {
-        right: max(10px, env(safe-area-inset-right));
-        bottom: max(10px, env(safe-area-inset-bottom));
-        gap: 8px;
-      }
-      #dropBtn { width: 44px; height: 44px; font-size: 12px; }
-      #jumpBtn { width: 74px; height: 74px; }
-      .jump-label { font-size: 20px; }
-      .jump-hint { font-size: 8px; margin-top: 2px; }
-      #actBtn { width: 84px; height: 84px; }
-      #actBtn svg { width: 34px; height: 34px; }
-      #actLabel { font-size: 11px; }
-      #toast { bottom: 96px; font-size: 13px; }
-      #joy { display: flex; }
+    html.sf-narrow #hintBar.pop { animation: hintPopM .32s cubic-bezier(.2, 1.6, .4, 1); }
+    html.sf-narrow #stickyBar {
+      left: 50%;
+      transform: translateX(-50%);
+      width: min(330px, calc(100vw - 24px));
+      bottom: calc(132px + env(safe-area-inset-bottom));
+      max-width: calc(100vw - 20px);
+      gap: 6px;
+      padding: 6px;
+    }
+    html.sf-narrow .sticky-cap { display: none; }
+    html.sf-narrow .preset { min-width: 0; flex: 1; min-height: 46px; padding: 4px 8px; }
+    html.sf-narrow .preset b { font-size: 14px; }
+    html.sf-narrow .preset small { font-size: 9px; }
+    html.sf-narrow #actions { right: 12px; bottom: max(14px, env(safe-area-inset-bottom)); gap: 8px; }
+    html.sf-narrow #dropBtn { width: 46px; height: 46px; }
+    html.sf-narrow #jumpBtn { width: 80px; height: 80px; }
+    html.sf-narrow #actBtn { width: 88px; height: 88px; }
+    html.sf-narrow #toast { bottom: 236px; }
+    html.sf-narrow #overlayWin { justify-content: center; padding-right: 14px; }
+    html.sf-narrow .title { font-size: clamp(42px, 13vw, 64px); }
+    html.sf-narrow .tagline { font-size: 14px; }
+    html.sf-narrow .level-list { grid-template-columns: 1fr; gap: 10px; margin-top: 16px; }
+    html.sf-narrow .level-card {
+      min-height: 0;
+      padding: 12px 14px;
+      display: grid;
+      grid-template-columns: 1fr auto;
+      grid-template-areas: "no stars" "name stars" "sub go";
+      align-items: center;
+      column-gap: 10px;
+      row-gap: 2px;
+    }
+    html.sf-narrow .lv-no { grid-area: no; }
+    html.sf-narrow .lv-name { grid-area: name; font-size: 19px; }
+    html.sf-narrow .lv-sub { grid-area: sub; font-size: 12px; }
+    html.sf-narrow .lv-stars { grid-area: stars; font-size: 17px; text-align: right; }
+    html.sf-narrow .lv-best { display: none; }
+    html.sf-narrow .lv-go { grid-area: go; margin-top: 0; justify-self: end; padding: 6px 12px; font-size: 12px; }
+    html.sf-narrow .help-line { margin-top: 12px; font-size: 12px; padding: 8px 12px; }
+    html.sf-narrow .free-roam-btn { margin-top: 12px; min-height: 48px; font-size: 14px; padding: 8px 12px; }
+    html.sf-narrow #freeCard { width: 168px; padding: 8px 9px; border-radius: 16px; }
+    html.sf-narrow #fcTitle { font-size: 13px; }
+    html.sf-narrow .fc-kicker { font-size: 9px; }
+    html.sf-narrow #freeTaskList { gap: 3px 6px; margin-top: 5px; }
+    html.sf-narrow .fc-item { font-size: 11px; }
+    html.sf-narrow .free-mode #hintBar { top: max(112px, calc(env(safe-area-inset-top) + 108px)); }
+    html.sf-narrow .overlay { padding: 14px; }
+    /* ---------- 手机横屏：JS 算好后加 html.sf-landscape；强制横屏时整页旋转 ---------- */
+    html.sf-landscape #questCard, html.sf-landscape #freeCard {
+      top: max(8px, env(safe-area-inset-top));
+      left: max(8px, env(safe-area-inset-left));
+      width: 190px;
+      padding: 7px 9px;
+      border-radius: 14px;
+    }
+    html.sf-landscape #freeCard { padding: 6px 8px; }
+    html.sf-landscape .fc-head { gap: 5px; }
+    html.sf-landscape .fc-kicker { font-size: 9px; }
+    html.sf-landscape #fcTitle { font-size: 12px; }
+    html.sf-landscape #fcDone { font-size: 10px; }
+    html.sf-landscape #freeTaskList { margin-top: 4px; gap: 2px 6px; }
+    html.sf-landscape .fc-item { font-size: 11px; gap: 3px; }
+    html.sf-landscape .fc-item::before { width: 10px; height: 10px; font-size: 8px; line-height: 8px; }
+    html.sf-landscape #questName { font-size: 13px; }
+    html.sf-landscape #questStep { font-size: 10px; line-height: 1.3; margin: 2px 0 5px; min-height: 0; }
+    html.sf-landscape .wood-row { font-size: 11px; gap: 5px; }
+    html.sf-landscape .wood-ico { width: 15px; height: 8px; }
+    html.sf-landscape #woodBar { margin-top: 4px; height: 6px; }
+    html.sf-landscape #buildBtn { min-height: 44px; margin-top: 6px; border-radius: 12px; font-size: 12.5px; }
+    html.sf-landscape #topRight {
+      top: max(8px, env(safe-area-inset-top));
+      right: max(8px, env(safe-area-inset-right));
+      gap: 4px;
+    }
+    html.sf-landscape .pill { height: 34px; padding: 0 8px; font-size: 12px; }
+    html.sf-landscape .round { width: 44px; height: 44px; }
+    html.sf-landscape #hintBar {
+      top: max(8px, env(safe-area-inset-top));
+      left: calc(214px + env(safe-area-inset-left));
+      right: calc(236px + env(safe-area-inset-right));
+      transform: none;
+      max-width: none;
+      justify-content: center;
+      font-size: 11.5px;
+      line-height: 1.3;
+      padding: 6px 10px;
+      border-radius: 14px;
+      white-space: normal;
+    }
+    html.sf-landscape #hintBar::before { display: none; }
+    html.sf-landscape #hintBar.pop { animation: hintPopL .32s cubic-bezier(.2, 1.6, .4, 1); }
+    html.sf-landscape .free-mode #hintBar { top: max(8px, env(safe-area-inset-top)); }
+    html.sf-landscape #stickyBar {
+      left: max(10px, env(safe-area-inset-left));
+      bottom: calc(120px + env(safe-area-inset-bottom));
+      transform: none;
+      width: auto;
+      max-width: none;
+      gap: 4px;
+      padding: 4px;
+      border-radius: 14px;
+    }
+    html.sf-landscape .sticky-cap { display: flex; padding: 0 2px 0 4px; font-size: 9px; }
+    html.sf-landscape .preset { min-width: 56px; flex: none; min-height: 44px; padding: 2px 6px; border-radius: 11px; }
+    html.sf-landscape .preset b { font-size: 12px; }
+    html.sf-landscape .preset small { font-size: 8px; }
+    html.sf-landscape .preset .lock { font-size: 8px; }
+    html.sf-landscape #actions {
+      right: max(10px, env(safe-area-inset-right));
+      bottom: max(10px, env(safe-area-inset-bottom));
+      gap: 8px;
+    }
+    html.sf-landscape #dropBtn { width: 44px; height: 44px; font-size: 12px; }
+    html.sf-landscape #jumpBtn { width: 74px; height: 74px; }
+    html.sf-landscape .jump-label { font-size: 20px; }
+    html.sf-landscape .jump-hint { font-size: 8px; margin-top: 2px; }
+    html.sf-landscape #actBtn { width: 84px; height: 84px; }
+    html.sf-landscape #actBtn svg { width: 34px; height: 34px; }
+    html.sf-landscape #actLabel { font-size: 11px; }
+    html.sf-landscape #toast { bottom: 96px; font-size: 13px; }
+    html.sf-landscape #joy { display: flex; }
 
-      /* 开始 / 结算 / 暂停：横屏压扁，尽量一屏放下 */
-      .overlay {
-        padding: 10px max(10px, env(safe-area-inset-right)) 10px max(10px, env(safe-area-inset-left));
-      }
-      #overlayStart { align-items: center; }
-      #overlayWin { justify-content: center; padding-right: 10px; }
-      .start-card { width: min(760px, 100%); }
-      .kicker { font-size: 9px; padding: 3px 10px 3px 13px; letter-spacing: .22em; }
-      .title { font-size: 34px; margin: 5px 0 2px; }
-      .tagline { font-size: 12px; margin: 4px 0 0; }
-      .level-list { grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 8px; }
-      .level-card {
-        min-height: 0;
-        padding: 7px 9px;
-        gap: 2px;
-        border-radius: 16px;
-        display: flex;
-        flex-direction: column;
-        align-items: flex-start;
-      }
-      .lv-no { font-size: 10px; }
-      .lv-name { font-size: 15px; }
-      .lv-sub { display: none; }
-      .lv-stars { font-size: 14px; letter-spacing: 1px; text-align: left; }
-      .lv-best { display: none; }
-      .lv-go { align-self: flex-start; margin-top: 2px; padding: 4px 10px; font-size: 11px; }
-      .free-roam-btn { margin-top: 8px; min-height: 44px; padding: 5px 12px; font-size: 13px; }
-      .free-roam-btn span { font-size: 10.5px; }
-      .help-line { margin-top: 8px; padding: 5px 10px; font-size: 11px; }
-      .panel { padding: 12px 16px; border-radius: 20px; }
-      .panel h2 { font-size: 20px; }
-      .panel .sub { margin: 0 0 6px; font-size: 11.5px; }
-      .win-stars { font-size: 24px; margin: 2px 0 8px; }
-      .stats { margin-bottom: 8px; }
-      .stat { padding: 6px 4px; }
-      .stat b { font-size: 15px; }
-      .stat span { font-size: 10px; }
-      .note { margin: 0 0 8px; font-size: 11px; }
-      .btn { min-height: 44px; font-size: 13px; margin-top: 6px; }
-      .controls-help { display: none; }
+    /* 开始 / 结算 / 暂停：横屏压扁，尽量一屏放下 */
+    html.sf-landscape .overlay {
+      padding: 10px max(10px, env(safe-area-inset-right)) 10px max(10px, env(safe-area-inset-left));
     }
-    @media (orientation: landscape) and (max-height: 560px) and (max-width: 640px) and (hover: none) and (pointer: coarse) {
-      #questCard, #freeCard { left: max(6px, env(safe-area-inset-left)); width: 158px; padding: 6px 8px; }
-      .fc-item { font-size: 10px; }
-      #hintBar {
-        left: calc(172px + env(safe-area-inset-left));
-        right: calc(222px + env(safe-area-inset-right));
-      }
-      .pill { padding: 0 6px; font-size: 11.5px; }
-      #topRight { gap: 3px; }
-      .sticky-cap { display: none; }
-      .preset { min-width: 50px; }
+    html.sf-landscape #overlayStart { align-items: center; }
+    html.sf-landscape #overlayWin { justify-content: center; padding-right: 10px; }
+    html.sf-landscape .start-card { width: min(760px, 100%); }
+    html.sf-landscape .kicker { font-size: 9px; padding: 3px 10px 3px 13px; letter-spacing: .22em; }
+    html.sf-landscape .title { font-size: 34px; margin: 5px 0 2px; }
+    html.sf-landscape .tagline { font-size: 12px; margin: 4px 0 0; }
+    html.sf-landscape .level-list { grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 8px; }
+    html.sf-landscape .level-card {
+      min-height: 0;
+      padding: 7px 9px;
+      gap: 2px;
+      border-radius: 16px;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
     }
+    html.sf-landscape .lv-no { font-size: 10px; }
+    html.sf-landscape .lv-name { font-size: 15px; }
+    html.sf-landscape .lv-sub { display: none; }
+    html.sf-landscape .lv-stars { font-size: 14px; letter-spacing: 1px; text-align: left; }
+    html.sf-landscape .lv-best { display: none; }
+    html.sf-landscape .lv-go { align-self: flex-start; margin-top: 2px; padding: 4px 10px; font-size: 11px; }
+    html.sf-landscape .free-roam-btn { margin-top: 8px; min-height: 44px; padding: 5px 12px; font-size: 13px; }
+    html.sf-landscape .free-roam-btn span { font-size: 10.5px; }
+    html.sf-landscape .help-line { margin-top: 8px; padding: 5px 10px; font-size: 11px; }
+    html.sf-landscape .panel { padding: 12px 16px; border-radius: 20px; }
+    html.sf-landscape .panel h2 { font-size: 20px; }
+    html.sf-landscape .panel .sub { margin: 0 0 6px; font-size: 11.5px; }
+    html.sf-landscape .win-stars { font-size: 24px; margin: 2px 0 8px; }
+    html.sf-landscape .stats { margin-bottom: 8px; }
+    html.sf-landscape .stat { padding: 6px 4px; }
+    html.sf-landscape .stat b { font-size: 15px; }
+    html.sf-landscape .stat span { font-size: 10px; }
+    html.sf-landscape .note { margin: 0 0 8px; font-size: 11px; }
+    html.sf-landscape .btn { min-height: 44px; font-size: 13px; margin-top: 6px; }
+    html.sf-landscape .controls-help { display: none; }
+    /* 横屏且逻辑宽 ≤ 640 再压一档 */
+    html.sf-landscape-sm #questCard, html.sf-landscape-sm #freeCard { left: max(6px, env(safe-area-inset-left)); width: 158px; padding: 6px 8px; }
+    html.sf-landscape-sm .fc-item { font-size: 10px; }
+    html.sf-landscape-sm #hintBar {
+      left: calc(172px + env(safe-area-inset-left));
+      right: calc(222px + env(safe-area-inset-right));
+    }
+    html.sf-landscape-sm .pill { padding: 0 6px; font-size: 11.5px; }
+    html.sf-landscape-sm #topRight { gap: 3px; }
+    html.sf-landscape-sm .sticky-cap { display: none; }
+    html.sf-landscape-sm .preset { min-width: 50px; }
   </style>
 </head>
 <body>
@@ -894,6 +931,15 @@
     <div id="floaters"></div>
   </div>
 
+  <button type="button" id="orientBtn" title="切到横屏" aria-label="切换到横屏">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <rect x="7" y="3" width="10" height="18" rx="2"/>
+      <path d="M3 9a9 9 0 0 1 3-4"/>
+      <path d="M3 5v4h4"/>
+    </svg>
+    <span id="orientLabel">横屏</span>
+  </button>
+
   <div id="toast"></div>
   <div id="intro"><b id="introTitle"></b><span id="introSub"></span></div>
 
@@ -944,10 +990,10 @@
 
   <!-- three.js r160.1 MIT -->
   <script src="vendor/three.min.js"></script>
-  <script src="src/config.js?v=10"></script>
-  <script src="src/audio.js?v=10"></script>
-  <script src="src/character.js?v=10"></script>
-  <script src="src/world.js?v=10"></script>
-  <script src="src/game.js?v=10"></script>
+  <script src="src/config.js?v=11"></script>
+  <script src="src/audio.js?v=11"></script>
+  <script src="src/character.js?v=11"></script>
+  <script src="src/world.js?v=11"></script>
+  <script src="src/game.js?v=11"></script>
 </body>
 </html>

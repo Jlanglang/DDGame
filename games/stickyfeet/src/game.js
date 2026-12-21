@@ -19,10 +19,72 @@
     return (navigator.maxTouchPoints || 0) > 0;
   }
 
+  // ---------- 横竖屏：自动（触屏 + 物理横屏）+ 手动按钮强制切换 ----------
+  // 旧做法只靠 CSS 媒体查询 (hover:none)/(pointer:coarse)，部分手机内置浏览器不匹配；
+  // 现在由 JS 算出逻辑视口并加 class，强制切换时整页旋转 90°（竖着拿 → 横屏布局 / 横着拿 → 竖屏布局）。
+  var ORIENT_KEY = 'stickyfeet.v2.orient';
+  function readOrientPref() {
+    try {
+      var m = window.localStorage.getItem(ORIENT_KEY);
+      return m === 'landscape' || m === 'portrait' ? m : 'auto';
+    } catch (e) { return 'auto'; }
+  }
+  var orientPref = readOrientPref();
+  function isHandheld() {
+    return detectTouchUI() && Math.min(window.innerWidth, window.innerHeight) <= 560;
+  }
+  function computeView() {
+    var pw = window.innerWidth, ph = window.innerHeight;
+    var touch = detectTouchUI();
+    var handheld = touch && Math.min(pw, ph) <= 560;
+    var rot = '', landscape = false;
+    if (handheld && orientPref === 'landscape') {
+      landscape = true;
+      if (pw <= ph) rot = 'cw';
+    } else if (handheld && orientPref === 'portrait') {
+      landscape = false;
+      if (pw > ph) rot = 'ccw';
+    } else {
+      // 自动：触屏 + 物理横屏 + 高度 ≤ 560 → 横屏 HUD（与旧媒体查询一致，触摸判定用 detectTouchUI 兜底）
+      landscape = touch && pw > ph && ph <= 560;
+    }
+    var w = rot ? ph : pw;
+    var h = rot ? pw : ph;
+    return { w: w, h: h, rot: rot, landscape: landscape, narrow: w <= 760, pw: pw, ph: ph };
+  }
+  var view = computeView();
+  function toLogical(clientX, clientY) {
+    if (view.rot === 'cw') return { x: clientY, y: view.pw - clientX };
+    if (view.rot === 'ccw') return { x: view.ph - clientY, y: clientX };
+    return { x: clientX, y: clientY };
+  }
+  function syncOrientBtn() {
+    var b = $('orientBtn');
+    if (!b) return;
+    b.classList.toggle('on-touch', isHandheld());
+    var lab = $('orientLabel');
+    if (lab) lab.textContent = view.landscape ? '竖屏' : '横屏';
+    var t = view.landscape ? '切到竖屏' : '切到横屏';
+    b.title = t;
+    b.setAttribute('aria-label', t);
+  }
+  function applyOrient() {
+    view = computeView();
+    var de = document.documentElement;
+    de.style.setProperty('--sf-vw', view.pw + 'px');
+    de.style.setProperty('--sf-vh', view.ph + 'px');
+    de.classList.toggle('sf-rot-cw', view.rot === 'cw');
+    de.classList.toggle('sf-rot-ccw', view.rot === 'ccw');
+    de.classList.toggle('sf-landscape', view.landscape);
+    de.classList.toggle('sf-landscape-sm', view.landscape && view.w <= 640);
+    de.classList.toggle('sf-narrow', view.narrow);
+    syncOrientBtn();
+  }
+
   // ---------- 渲染基础 ----------
   var renderer = new THREE.WebGLRenderer({ antialias: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.setSize(view.w, view.h);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.NoToneMapping;
   renderer.shadowMap.enabled = true;
@@ -33,7 +95,7 @@
   document.body.prepend(canvas);
 
   var scene = new THREE.Scene();
-  var camera = new THREE.PerspectiveCamera(40, window.innerWidth / window.innerHeight, 0.2, 300);
+  var camera = new THREE.PerspectiveCamera(40, view.w / view.h, 0.2, 300);
 
   var hemi = new THREE.HemisphereLight(0xffeedb, 0x8cbd7c, 1.22);
   scene.add(hemi);
@@ -454,6 +516,7 @@
     state.char.setRingColor(state.preset.ring);
     // DOM
     document.body.classList.toggle('free-mode', !!state.level.free);
+    document.body.classList.add('in-game');
     $('overlayStart').classList.add('hidden');
     $('overlayWin').classList.add('hidden');
     $('overlayMenu').classList.add('hidden');
@@ -484,6 +547,7 @@
     resetActHold();
     document.body.classList.remove('cinema-mode');
     document.body.classList.remove('free-mode');
+    document.body.classList.remove('in-game');
     $('hud').classList.add('hidden');
     $('overlayWin').classList.add('hidden');
     buildMenuWorld();
@@ -617,8 +681,8 @@
     if (!host) return;
     tmpV.set(x, y, z).project(camera);
     if (tmpV.z > 1) return;
-    var px = (tmpV.x * 0.5 + 0.5) * window.innerWidth;
-    var py = (-tmpV.y * 0.5 + 0.5) * window.innerHeight;
+    var px = (tmpV.x * 0.5 + 0.5) * view.w;
+    var py = (-tmpV.y * 0.5 + 0.5) * view.h;
     var el = document.createElement('div');
     el.className = 'floater' + (cls ? ' ' + cls : '');
     el.textContent = text;
@@ -680,7 +744,7 @@
   }
 
   function defaultCamDist() {
-    var mobile = window.innerWidth < 760 || (detectTouchUI() && window.innerHeight < 600);
+    var mobile = view.w < 760 || (detectTouchUI() && view.h < 600);
     return mobile ? 8.2 : 7.0;
   }
 
@@ -805,9 +869,9 @@
   function bindJoystick() {
     var el = $('joy');
     if (!el) return;
-    function setFrom(clientX, clientY) {
-      var dx = clientX - joy.cx;
-      var dy = clientY - joy.cy;
+    function setFrom(lx, ly) {
+      var dx = lx - joy.cx;
+      var dy = ly - joy.cy;
       var len = Math.hypot(dx, dy);
       var max = joy.radius;
       if (len > max) { dx *= max / len; dy *= max / len; len = max; }
@@ -825,16 +889,20 @@
       joy.id = e.pointerId;
       try { el.setPointerCapture(e.pointerId); } catch (err) { /* 合成事件 */ }
       var rect = el.getBoundingClientRect();
-      joy.cx = rect.left + rect.width / 2;
-      joy.cy = rect.top + rect.height / 2;
-      joy.radius = Math.max(16, Math.min(rect.width, rect.height) / 2 - 26);
+      // 整页旋转时 getBoundingClientRect 是物理坐标，换算回逻辑坐标再算圆心/位移
+      var c = toLogical(rect.left + rect.width / 2, rect.top + rect.height / 2);
+      joy.cx = c.x;
+      joy.cy = c.y;
+      joy.radius = Math.max(16, Math.min(el.offsetWidth, el.offsetHeight) / 2 - 26);
       el.classList.add('active');
-      setFrom(e.clientX, e.clientY);
+      var lp = toLogical(e.clientX, e.clientY);
+      setFrom(lp.x, lp.y);
     });
     el.addEventListener('pointermove', function (e) {
       if (e.pointerId !== joy.id) return;
       e.preventDefault();
-      setFrom(e.clientX, e.clientY);
+      var lp = toLogical(e.clientX, e.clientY);
+      setFrom(lp.x, lp.y);
     });
     function endJoy(e) {
       if (e.pointerId !== joy.id) return;
@@ -906,6 +974,21 @@
       })(i);
     }
     $('menuBtn').addEventListener('click', function () { SF.Audio.init(); openMenu(); });
+    var orientBtn = $('orientBtn');
+    if (orientBtn) orientBtn.addEventListener('click', function () {
+      SF.Audio.init();
+      SF.Audio.sfx('ui');
+      // 按钮写的是「切到哪边」：当前横屏 → 切竖屏；当前竖屏 → 切横屏
+      orientPref = view.landscape ? 'portrait' : 'landscape';
+      try { window.localStorage.setItem(ORIENT_KEY, orientPref); } catch (e) { /* ignore */ }
+      activePointers.clear();
+      state.pinch = null;
+      keys.clear();
+      resetJoy();
+      resetActHold();
+      if (state.charging) cancelCharge();
+      onResize();
+    });
     var freeBtn = $('freeRoamBtn');
     if (freeBtn) freeBtn.addEventListener('click', function () {
       SF.Audio.init();
@@ -968,15 +1051,14 @@
       SF.Audio.init();
       if (e.button === 2) return;
       try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* 合成事件 */ }
-      var rect = canvas.getBoundingClientRect();
+      var lp = toLogical(e.clientX, e.clientY);
       activePointers.set(e.pointerId, {
         id: e.pointerId,
-        startX: e.clientX,
-        startY: e.clientY,
-        lastX: e.clientX,
-        lastY: e.clientY,
-        moved: false,
-        rect: rect
+        startX: lp.x,
+        startY: lp.y,
+        lastX: lp.x,
+        lastY: lp.y,
+        moved: false
       });
       if (activePointers.size === 2) {
         var ps = Array.from(activePointers.values());
@@ -990,10 +1072,11 @@
     canvas.addEventListener('pointermove', function (e) {
       var p = activePointers.get(e.pointerId);
       if (!p) return;
-      var dx = e.clientX - p.lastX;
-      var dy = e.clientY - p.lastY;
-      p.lastX = e.clientX;
-      p.lastY = e.clientY;
+      var lp = toLogical(e.clientX, e.clientY);
+      var dx = lp.x - p.lastX;
+      var dy = lp.y - p.lastY;
+      p.lastX = lp.x;
+      p.lastY = lp.y;
       if (state.phase !== 'playing' && state.phase !== 'won') return;
       if (state.paused) return;
       if (activePointers.size >= 2 && state.pinch) {
@@ -1004,7 +1087,7 @@
         }
         return;
       }
-      var total = Math.hypot(e.clientX - p.startX, e.clientY - p.startY);
+      var total = Math.hypot(lp.x - p.startX, lp.y - p.startY);
       if (!p.moved && total > 8) p.moved = true;
       if (p.moved) {
         state.cam.yaw -= dx * 0.007;
@@ -1018,7 +1101,7 @@
       try { canvas.releasePointerCapture(e.pointerId); } catch (err) { /* 已经松开 */ }
       if (activePointers.size < 2) state.pinch = null;
       if (activePointers.size === 0 && !p.moved && e.type === 'pointerup') {
-        handleTap(e.clientX, e.clientY, p.rect);
+        handleTap(toLogical(e.clientX, e.clientY));
       }
     }
     canvas.addEventListener('pointerup', endPointer);
@@ -1033,12 +1116,12 @@
     canvas.addEventListener('contextmenu', function (e) { e.preventDefault(); });
   }
 
-  function handleTap(clientX, clientY, rect) {
+  function handleTap(lp) {
     if (state.phase !== 'playing' || state.paused || state.dying > 0) return;
     if (state.cinema) { doInteract(); return; }
-    rect = rect || canvas.getBoundingClientRect();
-    ndc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
-    ndc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+    // lp 已是逻辑视口坐标（整页旋转时 canvas 仍铺满逻辑视口）
+    ndc.x = (lp.x / view.w) * 2 - 1;
+    ndc.y = -(lp.y / view.h) * 2 + 1;
     raycaster.setFromCamera(ndc, camera);
     var hits = raycaster.intersectObjects(state.world.pickList, false);
     if (hits.length) {
@@ -2079,15 +2162,18 @@
   }
 
   function onResize() {
-    camera.aspect = window.innerWidth / window.innerHeight;
+    applyOrient();
+    camera.aspect = view.w / view.h;
     camera.updateProjectionMatrix();
-    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setSize(view.w, view.h);
+    resetJoy();
   }
   window.addEventListener('resize', onResize);
   window.addEventListener('orientationchange', function () { setTimeout(onResize, 150); });
 
   // ---------- 启动 ----------
   function boot() {
+    applyOrient();
     SF.Audio._mutedBeforeInit(state.save.muted);
     applyMute();
     bindButtons();
@@ -2186,9 +2272,35 @@
     worldToScreen: function (x, y, z) {
       tmpV.set(x, y, z).project(camera);
       return {
-        x: (tmpV.x * 0.5 + 0.5) * window.innerWidth,
-        y: (-tmpV.y * 0.5 + 0.5) * window.innerHeight
+        x: (tmpV.x * 0.5 + 0.5) * view.w,
+        y: (-tmpV.y * 0.5 + 0.5) * view.h
       };
+    },
+    viewInfo: function () {
+      return {
+        w: view.w, h: view.h, rot: view.rot, landscape: view.landscape,
+        narrow: view.narrow, orient: orientPref,
+        pw: window.innerWidth, ph: window.innerHeight
+      };
+    },
+    // 逻辑坐标 → 物理 clientX/clientY（强制旋转时测试/调试点屏幕用）
+    logicalToClient: function (x, y) {
+      if (view.rot === 'cw') return { x: view.pw - y, y: x };
+      if (view.rot === 'ccw') return { x: y, y: view.ph - x };
+      return { x: x, y: y };
+    },
+    setOrient: function (pref) {
+      orientPref = pref === 'landscape' || pref === 'portrait' ? pref : 'auto';
+      try {
+        if (orientPref === 'auto') window.localStorage.removeItem(ORIENT_KEY);
+        else window.localStorage.setItem(ORIENT_KEY, orientPref);
+      } catch (e) { /* ignore */ }
+      activePointers.clear();
+      state.pinch = null;
+      resetJoy();
+      resetActHold();
+      if (state.charging) cancelCharge();
+      onResize();
     },
     charState: function () {
       return {

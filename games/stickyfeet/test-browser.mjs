@@ -78,6 +78,7 @@ console.log('\n== 1. 开始界面 ==');
 check('标题界面可见', await page.locator('#overlayStart').isVisible());
 check('选关有 3 张卡', (await page.locator('.level-card').count()) === 3);
 check('初始只有第 1 关解锁', (await page.locator('.level-card').nth(0).isEnabled()) && !(await page.locator('.level-card').nth(1).isEnabled()));
+check('桌面不显示横竖屏切换按钮', await page.evaluate(() => getComputedStyle(document.getElementById('orientBtn')).display === 'none'));
 
 // 从界面点第 1 关
 await page.locator('.level-card').nth(0).click();
@@ -677,9 +678,112 @@ await lpage.touchscreen.tap(422, 200);
 const cinemaTapOff = await waitFor(async () => (await lpage.evaluate(() => window.__sticky.getState())).cinema === false, 3000, '点屏幕起身');
 check('横屏看海点屏幕起身', cinemaTapOff);
 await lpage.screenshot({ path: path.join(root, '..', '..', 'tmp', 'sticky-landscape.png') });
+// 物理横屏：按钮可强制切竖屏（整页反向旋转）
+const lrot0 = await lpage.evaluate(() => ({
+  cls: document.documentElement.className,
+  label: document.getElementById('orientLabel').textContent
+}));
+check('横屏手机自动用横屏布局、按钮提示切竖屏', lrot0.label === '竖屏' && lrot0.cls.includes('sf-landscape') && !lrot0.cls.includes('sf-rot'), lrot0.cls);
+await lpage.locator('#orientBtn').tap();
+await sleep(250);
+const lrot1 = await lpage.evaluate(() => ({
+  v: window.__sticky.viewInfo(),
+  cls: document.documentElement.className,
+  transform: getComputedStyle(document.body).transform
+}));
+check('横屏手机点按钮强制竖屏：ccw 旋转 + 竖屏逻辑视口', lrot1.v.rot === 'ccw' && lrot1.v.w === 390 && lrot1.v.h === 844 && !lrot1.v.landscape && lrot1.cls.includes('sf-narrow') && lrot1.transform !== 'none', JSON.stringify(lrot1));
 await lctx.close();
 
-check('桌面/手机均无页面错误', errors.length === 0 && merrors.length === 0 && lerrors.length === 0, errors.concat(merrors, lerrors).slice(0, 3).join(' | '));
+console.log('\n== 8. 手机竖屏 → 按钮强制横屏（整页旋转）==');
+const octx = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 });
+const opage = await octx.newPage();
+const oerrors = [];
+opage.on('pageerror', (e) => oerrors.push(e.message));
+await opage.goto(url);
+await opage.waitForFunction(() => !!window.__sticky && window.__sticky.getState().phase === 'menu', null, { timeout: 15000 });
+const oinfo = () => opage.evaluate(() => ({
+  cls: document.documentElement.className,
+  v: window.__sticky.viewInfo(),
+  label: document.getElementById('orientLabel').textContent,
+  btnVisible: getComputedStyle(document.getElementById('orientBtn')).display !== 'none',
+  transform: getComputedStyle(document.body).transform
+}));
+const o0 = await oinfo();
+check('竖屏手机自动用竖屏布局，出现横竖屏切换按钮', o0.btnVisible && !o0.v.landscape && o0.v.rot === '' && o0.label === '横屏' && o0.cls.includes('sf-narrow'), JSON.stringify(o0));
+await opage.locator('#orientBtn').tap();
+await sleep(250);
+const o1 = await oinfo();
+check('点按钮强制横屏：整页旋转、逻辑视口 844×390', o1.v.landscape && o1.v.rot === 'cw' && o1.v.w === 844 && o1.v.h === 390 && o1.transform !== 'none' && o1.label === '竖屏', JSON.stringify(o1));
+await opage.locator('.level-card').nth(0).tap();
+await opage.waitForFunction(() => window.__sticky.getState().phase === 'playing', null, { timeout: 5000 });
+await sleep(400);
+const olayout = await opage.evaluate(() => {
+  const vi = window.__sticky.viewInfo();
+  const ids = ['questCard', 'topRight', 'hintBar', 'stickyBar', 'actions', 'joy', 'orientBtn'];
+  const rects = {};
+  ids.forEach((id) => {
+    const r = document.getElementById(id).getBoundingClientRect();
+    // cw 旋转：物理 (x, y) = (pw - 逻辑y, 逻辑x)，反算逻辑矩形
+    rects[id] = { x: r.y, y: vi.pw - r.right, r: r.bottom, b: vi.pw - r.x };
+  });
+  function overlap(a, b) { return !(a.r <= b.x || b.r <= a.x || a.b <= b.y || b.b <= a.y); }
+  const pairs = [];
+  for (let i = 0; i < ids.length; i++) for (let j = i + 1; j < ids.length; j++) {
+    if (overlap(rects[ids[i]], rects[ids[j]])) pairs.push(ids[i] + '×' + ids[j]);
+  }
+  const small = [];
+  document.querySelectorAll('#hud button, #orientBtn').forEach((b) => {
+    const r = b.getBoundingClientRect();
+    if (Math.min(r.width, r.height) < 44) small.push(b.id + ':' + Math.round(r.width) + 'x' + Math.round(r.height));
+  });
+  return {
+    pairs, small,
+    joyVisible: getComputedStyle(document.getElementById('joy')).display !== 'none',
+    camDist: window.__sticky.getState().cam.dist
+  };
+});
+check('强制横屏后横屏 HUD 各块不重叠', olayout.pairs.length === 0, olayout.pairs.join(', ') || 'ok');
+check('强制横屏后按钮尺寸 ≥ 44px', olayout.small.length === 0, olayout.small.join(', ') || 'ok');
+check('强制横屏后摇杆出现、镜头按手机拉远', olayout.joyVisible && Math.abs(olayout.camDist - 8.2) < 0.01, 'dist=' + olayout.camDist);
+const op0 = await opage.evaluate(() => window.__sticky.getState().pos);
+const oscr = await opage.evaluate(() => {
+  const st = window.__sticky.getState();
+  const lv = window.SF.LEVELS[st.level - 1];
+  const fx = -Math.sin(lv.spawn.face), fz = -Math.cos(lv.spawn.face);
+  const l = window.__sticky.worldToScreen(st.pos.x + fx * 2.4, 0.02, st.pos.z + fz * 2.4);
+  return window.__sticky.logicalToClient(l.x, l.y);
+});
+await opage.touchscreen.tap(oscr.x, oscr.y);
+await sleep(1800);
+const op1 = await opage.evaluate(() => window.__sticky.getState().pos);
+check('强制横屏后点地走路坐标换算正确', Math.hypot(op1.x - op0.x, op1.z - op0.z) > 0.3, '移动 ' + Math.hypot(op1.x - op0.x, op1.z - op0.z).toFixed(2) + 'm');
+const ojit = await opage.locator('#joy').boundingBox();
+const ojx = ojit.x + ojit.width / 2;
+const ojy = ojit.y + ojit.height / 2;
+const op2 = await opage.evaluate(() => window.__sticky.getState().pos);
+await opage.mouse.move(ojx, ojy);
+await opage.mouse.down();
+// cw 旋转下「逻辑往上推」= 物理往右拖
+await opage.mouse.move(ojx + 24, ojy, { steps: 4 });
+await sleep(1000);
+const omid = await opage.evaluate(() => window.__sticky.getState());
+await opage.mouse.up();
+await sleep(180);
+const oafter = await opage.evaluate(() => window.__sticky.getState());
+check('强制横屏后摇杆方向换算正确', omid.joy.on === true && omid.joy.y < -0.3 && Math.hypot(oafter.pos.x - op2.x, oafter.pos.z - op2.z) > 0.3, JSON.stringify(omid.joy) + ' 移动 ' + Math.hypot(oafter.pos.x - op2.x, oafter.pos.z - op2.z).toFixed(2) + 'm');
+await opage.locator('#orientBtn').tap();
+await sleep(250);
+const o2 = await oinfo();
+check('点按钮切回竖屏：取消旋转', !o2.v.landscape && o2.v.rot === '' && o2.transform === 'none' && o2.label === '横屏', JSON.stringify(o2));
+await opage.locator('#orientBtn').tap();
+await sleep(250);
+await opage.reload();
+await opage.waitForFunction(() => !!window.__sticky && window.__sticky.getState().phase === 'menu', null, { timeout: 15000 });
+const o3 = await oinfo();
+check('强制横屏的选择刷新后仍保留', o3.v.landscape && o3.v.rot === 'cw' && o3.v.w === 844 && o3.v.h === 390, JSON.stringify(o3));
+await octx.close();
+
+check('桌面/手机均无页面错误', errors.length === 0 && merrors.length === 0 && lerrors.length === 0 && oerrors.length === 0, errors.concat(merrors, lerrors, oerrors).slice(0, 3).join(' | '));
 
 console.log('\n结果: ' + pass + ' passed, ' + fail + ' failed');
 await browser.close();

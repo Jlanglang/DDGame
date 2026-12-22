@@ -154,10 +154,11 @@ check('没有三关 / 旧自由岛入口 DOM（#freeRoamBtn / .level-card / #lev
 check('没有旧关卡 HUD / 结算 DOM（#questCard / #timer / #overlayWin）', !startDom.questCard && !startDom.timer && !startDom.overlayWin);
 check('桌面不显示横竖屏切换按钮', await page.evaluate(() => getComputedStyle(document.getElementById('orientBtn')).display === 'none'));
 const scriptSrcs = await page.evaluate(() => Array.from(document.scripts).map((s) => s.getAttribute('src') || ''));
-check('脚本版本 ?v=14，且含 src/cozy.js?v=14 与 src/airdrop.js?v=14',
-  scriptSrcs.some((s) => /src\/cozy\.js\?v=14$/.test(s)) &&
-  scriptSrcs.some((s) => /src\/airdrop\.js\?v=14$/.test(s)) &&
-  scriptSrcs.filter((s) => /\?v=14$/.test(s)).length >= 7,
+check('脚本版本 ?v=17，且含 src/cozy.js?v=17 / src/airdrop.js?v=17 / src/house.js?v=17',
+  scriptSrcs.some((s) => /src\/cozy\.js\?v=17$/.test(s)) &&
+  scriptSrcs.some((s) => /src\/airdrop\.js\?v=17$/.test(s)) &&
+  scriptSrcs.some((s) => /src\/house\.js\?v=17$/.test(s)) &&
+  scriptSrcs.filter((s) => /\?v=17$/.test(s)).length >= 8,
   scriptSrcs.filter(Boolean).join(' '));
 
 await page.locator('#startFreeBtn').click();
@@ -401,6 +402,21 @@ await api('teleport', spots.sign.x, spots.sign.z);
 const signOk = await waitFor(async () => ((await getState()).decor || {}).sign >= 1, 3000, '碰路牌');
 check('路过歪路牌会晃', signOk, JSON.stringify((await getState()).decor));
 
+// 神奇果（duang 果）：吃了会一直duang（站着不动也算），再吃一颗是关
+check('freeSpots 带神奇果位置', !!(spots.duang && typeof spots.duang.x === 'number'), JSON.stringify(spots.duang));
+await api('teleport', spots.duang.x, spots.duang.z);
+const duangNear = await waitFor(async () => (await getState()).interact === 'duang', 4000, '神奇果互动');
+check('去营地路上的神奇果可互动', duangNear, 'interact=' + (await getState()).interact + ' hint=' + (await page.locator('#hintText').textContent()));
+await api('interact');
+check('吃下神奇果获得 duang 力量', (await getState()).duangPower === true);
+const idleDuang = await waitFor(async () => {
+  const cs = await api('charState');
+  return !!(cs.duang && cs.duang.power > 0.8 && Math.abs(cs.duang.squash) > 0.04);
+}, 5000, '站着不动也一直duang');
+check('站着不动也一直duang（不是靠走路触发）', idleDuang, JSON.stringify(await api('charState')));
+await api('interact');
+check('再吃一颗关掉 duang 力量', (await getState()).duangPower === false);
+
 // 6 颗星：逐颗 teleport + waitFor stars 增加（不写死 sleep）
 const starTotal = freeLv.stars.length;
 let starsOk = starTotal === 6;
@@ -593,7 +609,7 @@ const expectTypes = Object.keys(expectCrops).filter((k) => expectCrops[k] > 0);
 check('HUD #collectBtn 打开图鉴并暂停游戏', colOpen && colCropDom.paused === true);
 check('图鉴里已收获作物标 got 并带 ×数量', colCropDom.all === 3 && colCropDom.got.length === expectTypes.length && colCropDom.got.every((t) => /×\d+/.test(t)), JSON.stringify(colCropDom.got));
 check('还没钓鱼时鱼篓没有 got', colCropDom.fishGot === 0, 'fishGot=' + colCropDom.fishGot);
-check('图鉴基地/收藏块有内容', colCropDom.base.includes('秘密基地 0/3') && colCropDom.stats.length === 4 && colCropDom.stats.some((t) => t.includes('小岛小事')), JSON.stringify({ base: colCropDom.base, stats: colCropDom.stats }));
+check('图鉴基地/收藏块有内容', colCropDom.base.includes('秘密基地 0/3') && colCropDom.stats.length === 5 && colCropDom.stats.some((t) => t.includes('小岛小事')) && colCropDom.stats.some((t) => t.includes('小房子')), JSON.stringify({ base: colCropDom.base, stats: colCropDom.stats }));
 if (colOpen) await page.locator('#collectClose').click();
 else await api('closeCollect');
 const colHudClosed = await waitFor(async () => {
@@ -735,7 +751,7 @@ if (baseOpensCollect) {
 // ---- 持久化：存档形状 + 刷新后进度保留 ----
 const saveBefore = await api('getSave');
 const saveKeys = Object.keys(saveBefore).sort().join(',');
-check('存档形状 {muted, seenHelp, cozy}，不再有 unlocked / best', saveKeys === 'cozy,muted,seenHelp' && saveBefore.unlocked === undefined && saveBefore.best === undefined, saveKeys);
+check('存档形状 {muted, seenHelp, cozy, house}，不再有 unlocked / best', saveKeys === 'cozy,house,muted,seenHelp' && saveBefore.unlocked === undefined && saveBefore.best === undefined, saveKeys);
 const snapCozy = saveBefore.cozy;
 check('存档 cozy 含 crops / fish / ever / baseStage / garden，且基地 3 级',
   !!snapCozy && !!snapCozy.crops && !!snapCozy.fish && !!snapCozy.ever && snapCozy.baseStage === 3 && Array.isArray(snapCozy.garden) && snapCozy.garden.length === 4,
@@ -922,6 +938,161 @@ if (rewardKind === 'crop' || rewardKind === 'fish') {
     p3ColOpen && !!rewardName && p3GotText.some((t) => t.includes(rewardName) && /×\d+/.test(t)),
     JSON.stringify(p3GotText));
 }
+
+// ============================================================
+// P3-B 图纸造房 + 室内小世界
+// ============================================================
+console.log('\n== 5b. P3-B 图纸造房 + 室内小世界 ==');
+const hBefore = await getState();
+const hSpots0 = await api('freeSpots');
+check('刚上岛没盖房：house=null、place=island',
+  hBefore.house === null && hBefore.place === 'island', JSON.stringify({ house: hBefore.house, place: hBefore.place }));
+check('世界里一直有建房点 + 图纸桌（没盖房时没有门）',
+  !!(hSpots0.house && hSpots0.house.plot && hSpots0.house.table) && !hSpots0.house.door,
+  JSON.stringify(hSpots0.house));
+
+await api('teleport', hSpots0.house.table.x, hSpots0.house.table.z);
+const bpNear = await waitFor(async () => (await getState()).interact === 'blueprint', 5000, '图纸桌互动');
+check('走到图纸桌出现 blueprint 互动', bpNear,
+  'interact=' + (await getState()).interact + ' hint=' + (await page.locator('#hintText').textContent()));
+await page.evaluate(() => window.__sticky.interact());
+const bpOpen = await waitFor(async () => (await getState()).blueprintOpen === true, 3000, '打开图纸面板');
+const bpCardCount = await page.locator('#bpList .bp-card').count();
+const bpLack0 = await page.locator('#bpList .bp-card.lack').count();
+check('图纸面板打开：3 张图纸、缺料全标 lack', bpOpen && bpCardCount === 3 && bpLack0 === 3,
+  'cards=' + bpCardCount + ' lack=' + bpLack0);
+
+// 材料不够点图纸：盖不起来、面板不关
+await page.locator('#bpList .bp-card[data-bp="cabin"]').click();
+await sleep(150);
+const afterLack = await getState();
+check('材料不够点图纸：盖不起来、面板还在', afterLack.house === null && afterLack.blueprintOpen === true,
+  JSON.stringify({ house: afterLack.house, open: afterLack.blueprintOpen, toast: await page.locator('#toast').textContent() }));
+
+// 备料：木头 9 + 胡萝卜 2 + 草莓 2 → 小木屋可盖（蘑菇屋也有 2 南瓜可用）
+await api('closeBlueprint');
+await api('giveWood', 9);
+await api('giveCrop', 'carrot', 2);
+await api('giveCrop', 'strawberry', 2);
+await api('openBlueprint');
+await waitFor(async () => (await getState()).blueprintOpen === true, 3000, '备料后重开图纸');
+const bpLack1 = await page.locator('#bpList .bp-card.lack').count();
+check('备好料：小木屋可盖（面板里只剩海风小屋缺鱼）', bpLack1 === 1, 'lack=' + bpLack1);
+const beforeBuild = await getState();
+const woodB = beforeBuild.wood;
+const cropB = beforeBuild.cozy.crops;
+await page.locator('#bpList .bp-card[data-bp="cabin"]').click();
+const builtOk = await waitFor(async () => (await getState()).house === 'cabin', 4000, '点击盖小木屋');
+const afterBuild = await getState();
+const saveBuild = await api('getSave');
+check('点图纸盖出小木屋：house=cabin、面板关闭、存档写入',
+  builtOk && afterBuild.blueprintOpen === false && !!saveBuild.house && saveBuild.house.built === 'cabin' &&
+  saveBuild.house.built === afterBuild.house,
+  JSON.stringify({ house: afterBuild.house, open: afterBuild.blueprintOpen, save: saveBuild.house }));
+check('盖房扣料：木头 -5、胡萝卜/草莓各 -1',
+  afterBuild.wood === woodB - 5 && afterBuild.cozy.crops.carrot === cropB.carrot - 1 &&
+  afterBuild.cozy.crops.strawberry === cropB.strawberry - 1,
+  JSON.stringify({ wood: woodB + '→' + afterBuild.wood, crops: cropB + '→' + JSON.stringify(afterBuild.cozy.crops) }));
+const hSpots1 = await api('houseSpots');
+check('盖好房出现门口互动点', !!(hSpots1.door && typeof hSpots1.door.x === 'number'), JSON.stringify(hSpots1));
+
+// 进屋
+await api('teleport', hSpots1.door.x, hSpots1.door.z);
+const homeNear = await waitFor(async () => (await getState()).interact === 'home', 5000, '家门互动');
+check('门口出现进屋互动', homeNear, 'interact=' + (await getState()).interact + ' hint=' + (await page.locator('#hintText').textContent()));
+await page.evaluate(() => window.__sticky.interact());
+const inHouse = await waitFor(async () => (await getState()).place === 'interior', 4000, '进入室内');
+const inside = await api('interiorState');
+check('进屋：place=interior、室内有 door/bed/shelf 三个互动点',
+  inHouse && !!inside && inside.built === 'cabin' && inside.spots.length === 3 &&
+  ['homeDoor', 'homeBed', 'homeShelf'].every((t) => inside.spots.some((s) => s.type === t)), JSON.stringify(inside));
+const interiorHud = await page.evaluate(() => ({
+  hidden: ['freeCard', 'stickyBar', 'actions'].every((id) => getComputedStyle(document.getElementById(id)).display === 'none'),
+  cls: document.body.classList.contains('in-interior'),
+  hint: document.getElementById('hintText').textContent
+}));
+check('室内收起岛上操作 HUD（freeCard/stickyBar/actions 隐藏、body.in-interior）',
+  interiorHud.hidden && interiorHud.cls, JSON.stringify(interiorHud));
+
+// 室内走路 + 睡觉跳时间（到床边自动互动）
+await api('setTod', 0.6);
+const sleepPos0 = (await api('interiorState')).pos;
+const walkBed = await api('interiorWalkTo', 'bed');
+const bedArrive = await waitFor(async () => {
+  const q = await api('interiorState');
+  return !!q && q.interact === 'homeBed';
+}, 6000, '走到床边');
+await sleep(250);
+const afterSleep = await getState();
+const sleepPos1 = (await api('interiorState')).pos;
+check('室内点地/寻路能走动（床前位置变化）',
+  walkBed && Math.hypot(sleepPos1.x - sleepPos0.x, sleepPos1.z - sleepPos0.z) > 0.1,
+  JSON.stringify({ from: sleepPos0, to: sleepPos1 }));
+check('到床边自动互动睡觉：tod 0.6 → 0.93、toast 报天亮',
+  bedArrive && Math.abs(afterSleep.tod - 0.93) < 0.01 && (await page.locator('#toast').textContent()).includes('天亮'),
+  JSON.stringify({ tod: afterSleep.tod, toast: await page.locator('#toast').textContent(), interact: (await getState()).interact }));
+
+// 收藏柜 → 打开图鉴；关掉仍在室内
+const walkShelf = await api('interiorWalkTo', 'shelf');
+const shelfCol = await waitFor(async () => (await getState()).collectOpen === true, 9000, '走到收藏柜自动开图鉴');
+const inStill = (await getState()).place;
+check('走到收藏柜自动打开小岛图鉴、人在室内',
+  walkShelf && shelfCol && inStill === 'interior' && await page.locator('#overlayCollect').isVisible(),
+  JSON.stringify({ collectOpen: (await getState()).collectOpen, place: inStill }));
+await page.locator('#collectClose').click();
+await waitFor(async () => (await getState()).collectOpen === false, 3000, '室内关图鉴');
+check('关图鉴后仍在室内', (await getState()).place === 'interior');
+
+// 走到门 → 自动出门回小岛
+const walkDoor = await api('interiorWalkTo', 'door');
+const backOut = await waitFor(async () => (await getState()).place === 'island', 9000, '走到门自动出门');
+const outSt = await getState();
+const front = (await api('houseSpots')).front;
+check('走到门自动出门：place=island、人站在家门口',
+  walkDoor && backOut && !!front && Math.hypot(outSt.pos.x - front.x, outSt.pos.z - front.z) < 0.2,
+  JSON.stringify({ pos: outSt.pos, front }));
+check('出门后恢复岛上 HUD（in-interior 类去掉、小岛小事卡片可见）',
+  await page.evaluate(() => !document.body.classList.contains('in-interior') &&
+    getComputedStyle(document.getElementById('freeCard')).display !== 'none'));
+
+// 刷新：房子还在（built 进存档）
+await page.reload();
+await page.waitForFunction(() => !!window.__sticky && window.__sticky.getState().phase === 'menu', null, { timeout: 15000 });
+const houseSaveAfterReload = await api('getSave');
+check('刷新后存档里 house.built 仍为 cabin', !!houseSaveAfterReload.house && houseSaveAfterReload.house.built === 'cabin',
+  JSON.stringify(houseSaveAfterReload.house));
+await page.locator('#startFreeBtn').click();
+await waitFor(async () => (await getState()).phase === 'playing', 5000, '刷新后再进自由岛');
+const houseReload = await getState();
+check('刷新重进：房子还在（house=cabin、place=island）',
+  houseReload.house === 'cabin' && houseReload.place === 'island', JSON.stringify({ house: houseReload.house, place: houseReload.place }));
+
+// 建好后换图纸免费：木头/菜/鱼都不扣
+const hSpots2 = await api('houseSpots');
+await api('teleport', hSpots2.table.x, hSpots2.table.z);
+const bpNear2 = await waitFor(async () => (await getState()).interact === 'blueprint', 5000, '换图纸桌互动');
+await page.evaluate(() => window.__sticky.interact());
+await waitFor(async () => (await getState()).blueprintOpen === true, 3000, '打开换图纸面板');
+const bpLackBuilt = await page.locator('#bpList .bp-card.lack').count();
+const bpOn = await page.locator('#bpList .bp-card.on').count();
+check('已盖房：图纸面板无缺料（每张都可换）、当前图纸高亮',
+  bpLackBuilt === 0 && bpOn === 1, 'lack=' + bpLackBuilt + ' on=' + bpOn);
+const beforeSwitch = await getState();
+await page.locator('#bpList .bp-card[data-bp="mushroom"]').click();
+const switched = await waitFor(async () => (await getState()).house === 'mushroom', 4000, '免费换蘑菇屋');
+const afterSwitch = await getState();
+check('建好后换图纸免费：house→mushroom、木头/菜/鱼一个不扣',
+  switched && afterSwitch.wood === beforeSwitch.wood &&
+  JSON.stringify(afterSwitch.cozy.crops) === JSON.stringify(beforeSwitch.cozy.crops) &&
+  JSON.stringify(afterSwitch.cozy.fish) === JSON.stringify(beforeSwitch.cozy.fish),
+  JSON.stringify({ house: afterSwitch.house, wood: beforeSwitch.wood + '→' + afterSwitch.wood }));
+const saveSwitch = await api('getSave');
+check('换图纸写进存档 house.built=mushroom', !!saveSwitch.house && saveSwitch.house.built === 'mushroom',
+  JSON.stringify(saveSwitch.house));
+const hSpots3 = await api('houseSpots');
+check('换图纸后房子门口/图纸桌仍可互动', !!(hSpots3.door && hSpots3.table),
+  JSON.stringify(hSpots3));
+
 await page.close();
 
 // ============================================================
@@ -1011,7 +1182,7 @@ const mCol = await mpage.evaluate(() => {
 const panelFits = mCol.panel.l >= -1 && mCol.panel.r <= 391 && mCol.panel.t >= -1 && mCol.panel.b <= 845;
 const panelUsable = mCol.panel.sh <= mCol.panel.ch + 2 || mCol.overflowY === 'auto' || mCol.overflowY === 'scroll';
 check('竖屏图鉴面板不溢出视口（一屏放下或可滚动）', mColOpen && mCol.visible && panelFits && panelUsable, JSON.stringify(mCol.panel) + ' overflowY=' + mCol.overflowY);
-check('竖屏图鉴内容齐全、关闭按钮可点', mCol.crops === 3 && mCol.fish === 4 && mCol.base.includes('秘密基地') && mCol.stats === 4 && mCol.closeSize.h >= 44, JSON.stringify({ crops: mCol.crops, fish: mCol.fish, stats: mCol.stats, close: mCol.closeSize }));
+check('竖屏图鉴内容齐全、关闭按钮可点', mCol.crops === 3 && mCol.fish === 4 && mCol.base.includes('秘密基地') && mCol.stats === 5 && mCol.closeSize.h >= 44, JSON.stringify({ crops: mCol.crops, fish: mCol.fish, stats: mCol.stats, close: mCol.closeSize }));
 if (mColOpen) await mpage.locator('#collectClose').tap();
 else await M.call('closeCollect');
 const mColClosed = await M.waitFor(async () => {

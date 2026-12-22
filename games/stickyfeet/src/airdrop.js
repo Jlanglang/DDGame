@@ -36,6 +36,7 @@
   var AVOID_SPAWN = 1.2;
   var AVOID_AXE = 1.2;
   var AVOID_GARDEN = 1.5;
+  var AVOID_HOUSE = 3.0;
   var LAST_RESORT_X = 0;
   var LAST_RESORT_Z = -8.5;
 
@@ -67,6 +68,7 @@
     spawn: { x: 0.5, z: 7.4 },
     camp: { x: -6.5, z: 4.5 },
     axe: { x: 2.2, z: 3.2 },
+    house: { x: -8.8, z: -1.8 },
     trees: [
       { x: 8.8, z: 3.8 }, { x: 11.4, z: -1.6 }, { x: -9.8, z: -6.4 },
       { x: -3.4, z: 10.6 }, { x: 6.0, z: -9.8 }, { x: 7.8, z: -4.0 },
@@ -122,8 +124,9 @@
     var camp = (lv && lv.camp && isNum(lv.camp.x) && isNum(lv.camp.z)) ? lv.camp : f.camp;
     var spawn = (lv && lv.spawn && isNum(lv.spawn.x) && isNum(lv.spawn.z)) ? lv.spawn : f.spawn;
     var axe = (lv && lv.axe && isNum(lv.axe.x) && isNum(lv.axe.z)) ? lv.axe : f.axe;
+    var house = (lv && lv.house && isNum(lv.house.x) && isNum(lv.house.z)) ? lv.house : f.house;
     var trees = (lv && Array.isArray(lv.trees)) ? lv.trees : f.trees;
-    return { camp: camp, spawn: spawn, axe: axe, trees: trees, garden: gardenList() };
+    return { camp: camp, spawn: spawn, axe: axe, trees: trees, garden: gardenList(), house: house };
   }
 
   // 距离 <= radius 视为踩到（要求严格大于）
@@ -144,6 +147,7 @@
     if (hits(x, z, avoid.camp, AVOID_CAMP)) return false;
     if (hits(x, z, avoid.spawn, AVOID_SPAWN)) return false;
     if (hits(x, z, avoid.axe, AVOID_AXE)) return false;
+    if (hits(x, z, avoid.house, AVOID_HOUSE)) return false;
     var i;
     for (i = 0; i < avoid.trees.length; i++) {
       if (hits(x, z, avoid.trees[i], AVOID_TREE)) return false;
@@ -482,6 +486,7 @@
   AirdropLogic.AVOID_SPAWN = AVOID_SPAWN;
   AirdropLogic.AVOID_AXE = AVOID_AXE;
   AirdropLogic.AVOID_GARDEN = AVOID_GARDEN;
+  AirdropLogic.AVOID_HOUSE = AVOID_HOUSE;
   AirdropLogic.REWARD_WOOD = REWARD_WOOD;
   AirdropLogic.REWARD_CROP = REWARD_CROP;
   AirdropLogic.REWARD_FISH = REWARD_FISH;

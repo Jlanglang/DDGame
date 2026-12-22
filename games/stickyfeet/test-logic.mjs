@@ -137,11 +137,13 @@ check('星 6 颗、数值不变且位置合理',
   lv.stars.length + ' 颗');
 check('至少 1 棵树从营地走路可到',
   lv.trees.some((t) => SF.canWalkStraight(lv, lv.camp.x, lv.camp.z, t.x, t.z)));
-check('提示 3 条', lv.hints.length === 3);
+check('提示 4 条', lv.hints.length === 4);
 check('提示是自由岛文案（不含关卡 / 木头 / 任务，含种菜 / 钓鱼 / 看海 / 烤火）',
   lv.hints.every((h) => !/关卡|木头|任务|建房子|灯塔|解锁/.test(h)) &&
   lv.hints.some((h) => /种菜|钓鱼|看海|烤火|营火/.test(h)),
   lv.hints.join(' | '));
+check('神奇果位置在自由岛陆地上', !!(lv.duang && SF.terrainHeight(lv, lv.duang.x, lv.duang.z) === 0),
+  lv.duang ? JSON.stringify(lv.duang) : 'missing');
 
 console.log('\n== 3. 自由岛地形高度 / 走路限制 / 跳跃门槛 ==');
 check('主岛中心 h = 0', SF.terrainHeight(lv, T[0].x, T[0].z) === 0);
@@ -267,11 +269,12 @@ check('t = 0.64 / 0.74 / 0.84 是夜（night ≈ 1）',
 console.log('\n== 5. 默认存档 ==');
 {
   const s = SF.defaultSave();
-  check('字段恰为 muted / seenHelp / cozy',
-    Object.keys(s).sort().join(',') === 'cozy,muted,seenHelp', Object.keys(s).join(', '));
+  check('字段恰为 muted / seenHelp / cozy / house',
+    Object.keys(s).sort().join(',') === 'cozy,house,muted,seenHelp', Object.keys(s).join(', '));
   check('默认不静音（muted = false）', s.muted === false);
   check('默认没看过帮助（seenHelp = false）', s.seenHelp === false);
   check('田园 / 图鉴存档默认空（cozy = null）', s.cozy === null);
+  check('小房子存档默认空（house = null）', s.house === null);
   check('不再有旧三关字段 unlocked / best', !('unlocked' in s) && !('best' in s));
 }
 

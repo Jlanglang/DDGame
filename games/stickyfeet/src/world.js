@@ -198,6 +198,12 @@
     var embers = [];
     var emberTimer = 0;
     var fireworks = [];
+    var duangGroup = null;
+    var duangPos = null;
+    var duangBob = null;
+    var duangBerry = null;
+    var duangGlow = null;
+    var duangSparkles = [];
     var decorCounts = { mushroom: 0, sign: 0 };
     var fireflies = [];
     var disposables = [];
@@ -334,6 +340,8 @@
       uNight: { value: 0 },
       uSunCol: { value: new THREE.Color(0xffd9a0) },
       uSunDir: { value: new THREE.Vector3(0.741, 0.471, 0.479) },
+      uMoonDir: { value: new THREE.Vector3(0.45, 0.58, -0.5) },
+      uMoonGlow: { value: 0 },
       uIsland0: { value: new THREE.Vector3(0, 0, -100) },
       uIsland1: { value: new THREE.Vector3(0, 0, -100) },
       uIsland2: { value: new THREE.Vector3(0, 0, -100) },
@@ -352,11 +360,12 @@
         '  h += sin(p.y * 0.27 - t * 0.7 + p.x * 0.12) * 0.45;',
         '  h += sin((p.x + p.y) * 0.55 + t * 1.3) * 0.22;',
         '  h += sin((p.x - p.y) * 0.9 - t * 1.6) * 0.12;',
+        '  h += sin(p.x * 1.7 + p.y * 0.6 + t * 2.0) * 0.05;',
         '  return h;',
         '}',
         'void main() {',
         '  vec4 wp = modelMatrix * vec4(position, 1.0);',
-        '  wp.y += waveH(wp.xz, uTime) * 0.03;',
+        '  wp.y += waveH(wp.xz, uTime) * 0.04;',
         '  vWorld = wp.xyz;',
         '  gl_Position = projectionMatrix * viewMatrix * wp;',
         '}'
@@ -372,11 +381,37 @@
         'uniform float uNight;',
         'uniform vec3 uSunCol;',
         'uniform vec3 uSunDir;',
+        'uniform vec3 uMoonDir;',
+        'uniform float uMoonGlow;',
         'uniform vec3 uIsland0;',
         'uniform vec3 uIsland1;',
         'uniform vec3 uIsland2;',
         'uniform float uIslandCount;',
         'varying vec3 vWorld;',
+        'float hash21(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123); }',
+        'float vnoise(vec2 p) {',
+        '  vec2 i = floor(p);',
+        '  vec2 f = fract(p);',
+        '  f = f * f * (3.0 - 2.0 * f);',
+        '  float a = hash21(i);',
+        '  float b = hash21(i + vec2(1.0, 0.0));',
+        '  float c = hash21(i + vec2(0.0, 1.0));',
+        '  float d = hash21(i + vec2(1.0, 1.0));',
+        '  return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);',
+        '}',
+        'float fbm3(vec2 p) {',
+        '  float s = 0.0;',
+        '  float a = 0.5;',
+        '  for (int i = 0; i < 3; i++) {',
+        '    s += a * vnoise(p);',
+        '    p = p * 2.03 + vec2(17.1, 9.2);',
+        '    a *= 0.5;',
+        '  }',
+        '  return s / 0.875;',
+        '}',
+        'float fbm2(vec2 p) {',
+        '  return vnoise(p) * 0.66 + vnoise(p * 2.03 + vec2(17.1, 9.2)) * 0.34;',
+        '}',
         'float shoreD(vec2 p, vec3 isl) {',
         '  vec2 dv = p - isl.xy;',
         '  float th = atan(dv.y, dv.x);',
@@ -396,50 +431,101 @@
         '  g.x += cos(a2) * 0.054; g.y += cos(a2) * 0.1215;',
         '  g.x += cos(a3) * 0.121; g.y += cos(a3) * 0.121;',
         '  g.x += cos(a4) * 0.108; g.y -= cos(a4) * 0.108;',
-        '  vec3 n = normalize(vec3(-g.x * 0.9, 1.0, -g.y * 0.9));',
+        '  // 域扭曲的中高频波纹：不规则、随时间流动（不是重复的规则条纹）',
+        '  float w1 = sin(p.y * 0.55 + t * 0.35 + sin(p.x * 0.25 + t * 0.2) * 1.1);',
+        '  float w2 = sin(p.x * 0.75 - t * 0.42 + sin(p.y * 0.35 - t * 0.18) * 1.1);',
+        '  vec2 warped = p + vec2(w1, w2) * 0.42;',
+        '  g.x += cos(warped.x * 1.9 + warped.y * 0.7 + t * 1.7) * 0.10;',
+        '  g.y += cos(warped.y * 2.1 - warped.x * 0.6 - t * 1.35) * 0.10;',
+        '  vec2 q = warped * 2.9 + vec2(t * 0.32, -t * 0.25);',
+        '  g.x += cos(q.x + q.y) * 0.065;',
+        '  g.y += cos(q.x - q.y) * 0.065;',
+        '  g.x += cos(p.x * 2.7 - p.y * 1.1 + w1 * 1.4 + t * 2.3) * 0.045;',
+        '  g.y += cos(p.y * 2.9 + p.x * 0.9 + w2 * 1.4 - t * 1.9) * 0.045;',
+        '  vec3 n = normalize(vec3(-g.x * 1.25, 1.0, -g.y * 1.25));',
         '  float shore = 1000.0;',
         '  float sd;',
         '  sd = shoreD(p, uIsland0); shore = min(shore, sd);',
         '  if (uIslandCount > 1.5) { sd = shoreD(p, uIsland1); shore = min(shore, sd); }',
         '  if (uIslandCount > 2.5) { sd = shoreD(p, uIsland2); shore = min(shore, sd); }',
         '  float wob = sin(p.x * 0.8 + t * 0.6) * 0.09 + sin(p.y * 0.9 - t * 0.5) * 0.09;',
-        '  float shoreW = shore + wob;',
+        '  float nShore = vnoise(p * 0.5 + vec2(t * 0.08, -t * 0.06));',
+        '  float shoreW = shore + wob + (nShore - 0.5) * 0.55;',
+        '  float hN = sin(a1) * 0.5 + sin(a2) * 0.45 + sin(a3) * 0.22 + sin(a4) * 0.12;',
         '  vec3 col = mix(uShallow, uMid, smoothstep(0.2, 4.2, shoreW));',
-        '  col = mix(col, uDeep, smoothstep(3.4, 18.0, shoreW));',
-        '  col = mix(col, uSand, (1.0 - smoothstep(0.0, 0.55, shoreW)) * 0.4);',
-        '  float hN = sin(a1) * 0.5 + sin(a2) * 0.45 + sin(a3) * 0.22;',
-        '  col *= 0.94 + 0.10 * smoothstep(-0.8, 0.9, hN);',
-        '  col += uSunCol * smoothstep(0.55, 1.05, hN) * 0.05;',
-        '  col *= 0.96 + 0.06 * sin(p.x * 0.11 + t * 0.05) * sin(p.y * 0.13 - t * 0.04);',
-        '  float ca = sin(p.x * 3.1 + t * 1.4 + sin(p.y * 2.3 + t * 0.8) * 1.3) * sin(p.y * 2.7 - t * 1.1 + sin(p.x * 1.9 + t * 0.6) * 1.3);',
-        '  float caustic = smoothstep(0.35, 0.95, ca);',
-        '  col += vec3(0.92, 1.0, 0.9) * caustic * 0.13 * (1.0 - smoothstep(0.6, 2.8, shoreW)) * (1.0 - uNight * 0.85);',
-        '  float foamLine = 1.0 - smoothstep(0.0, 0.42, shoreW);',
-        '  float phase = shoreW * 0.5 + t * 0.16;',
-        '  float band = smoothstep(0.0, 0.08, fract(phase)) * (1.0 - smoothstep(0.08, 0.3, fract(phase)));',
-        '  float lace = 0.5 + 0.5 * sin(p.x * 2.8 + p.y * 2.3 + wob * 14.0 + t * 0.6);',
-        '  float fade = 1.0 - smoothstep(1.2, 3.0, shoreW);',
-        '  float foam = clamp(foamLine * 0.9 + band * fade * (0.35 + 0.45 * lace), 0.0, 1.0);',
-        '  foam *= 1.0 - smoothstep(2.6, 3.2, shoreW);',
-        '  vec3 foamCol = mix(uFoam, vec3(0.42, 0.54, 0.74), uNight);',
-        '  col = mix(col, foamCol, foam * 0.85);',
-        '  vec3 viewDir = normalize(cameraPosition - vWorld);',
+        '  col = mix(col, uDeep, smoothstep(3.2, 17.0, shoreW));',
+        '  float sandMask = 1.0 - smoothstep(0.0, 1.5, shoreW);',
+        '  col = mix(col, uSand, sandMask * 0.42);',
+        '  // 浅水能看见海底的沙纹 + 流动的焦散网',
+        '  float sandRip = 0.5 + 0.5 * sin(p.y * 6.5 + sin(p.x * 2.1 + t * 0.25) * 1.2 + shoreW * 3.4);',
+        '  col = mix(col, uSand * 1.04, sandMask * 0.16 * sandRip);',
+        '  vec2 cp = p * 1.25 + vec2(sin(p.y * 0.6 + t * 0.45), cos(p.x * 0.5 - t * 0.35)) * 0.35;',
+        '  float c1 = sin(cp.x * 2.4 + t * 0.8 + sin(cp.y * 1.9 + t * 0.55) * 1.35);',
+        '  float c2 = sin(cp.y * 2.6 - t * 0.65 + sin(cp.x * 2.1 - t * 0.45) * 1.35);',
+        '  float web = smoothstep(0.42, 0.0, abs(c1 * c2));',
+        '  float caustK = (1.0 - smoothstep(0.8, 3.6, shoreW)) * (1.0 - uNight * 0.85);',
+        '  col += vec3(0.92, 1.0, 0.88) * web * 0.2 * caustK;',
+        '  // 浅水海底的深色海草斑块（固定噪声，水深越浅越明显）',
+        '  float weed = smoothstep(0.58, 0.78, fbm2(p * 0.9 + vec2(11.0, 4.0))) * (1.0 - smoothstep(0.4, 2.6, shoreW));',
+        '  col = mix(col, uMid * 0.62, weed * 0.25 * (1.0 - uNight * 0.5));',
+        '  // 涌浪大起伏带着水色明暗变化',
+        '  col *= 0.93 + 0.11 * smoothstep(-0.85, 0.85, hN);',
+        '  col += uSunCol * smoothstep(0.55, 1.05, hN) * 0.035 * (1.0 - uNight * 0.5);',
         '  vec3 sunDir = normalize(uSunDir);',
+        '  float sunUp = smoothstep(-0.05, 0.1, sunDir.y);',
+        '  float face = max(dot(n, normalize(vec3(sunDir.x, 0.5, sunDir.z))), 0.0);',
+        '  col *= 0.9 + 0.16 * smoothstep(0.0, 1.0, face);',
+        '  col += mix(uShallow, uSunCol, 0.4) * pow(face, 3.0) * 0.1 * sunUp * (1.0 - uNight * 0.6);',
+        '  // 泡沫：贴岸一圈（噪声破边）+ 两道往岸推的浪带 + 外海少量白浪尖',
+        '  float phase = shoreW * 0.5 + t * 0.2;',
+        '  float f1 = fract(phase);',
+        '  float roll1 = smoothstep(0.0, 0.05, f1) * (1.0 - smoothstep(0.05, 0.2, f1));',
+        '  float f2 = fract(phase * 1.7 + 0.34);',
+        '  float roll2 = smoothstep(0.0, 0.04, f2) * (1.0 - smoothstep(0.04, 0.15, f2));',
+        '  float lace = fbm3(p * 1.35 + vec2(t * 0.15, -t * 0.1));',
+        '  float lace2 = 0.5 + 0.5 * sin(p.x * 5.1 + p.y * 4.3 + w1 * 3.0 + t * 0.9);',
+        '  float edgeW = 0.34 + 0.3 * nShore;',
+        '  float edgeFoam = 1.0 - smoothstep(0.0, edgeW, shoreW);',
+        '  float swash = (roll1 * 0.8 + roll2 * 0.55) * (1.0 - smoothstep(1.1, 3.2, shoreW));',
+        '  float foam = clamp(edgeFoam * (0.5 + 0.5 * lace) + swash * (0.3 + 0.7 * lace2) + edgeFoam * 0.25, 0.0, 1.0);',
+        '  foam *= 1.0 - smoothstep(2.6, 3.4, shoreW);',
+        '  float crestN = fbm2(p * 0.8 + vec2(t * 0.1, t * 0.045));',
+        '  float crest = smoothstep(0.72, 0.95, crestN) * smoothstep(0.6, 1.05, hN) * smoothstep(5.5, 11.0, shoreW);',
+        '  foam = clamp(foam + crest * 0.32, 0.0, 1.0);',
+        '  vec3 foamCol = mix(uFoam, vec3(0.42, 0.54, 0.74), uNight);',
+        '  col = mix(col, foamCol, foam * 0.9);',
+        '  float wetLine = 1.0 - smoothstep(0.0, 0.16, shoreW);',
+        '  col = mix(col, uSand * 0.76, wetLine * 0.3 * (1.0 - foam * 0.6));',
+        '  vec3 viewDir = normalize(cameraPosition - vWorld);',
+        '  vec3 moonDir = normalize(uMoonDir);',
+        '  float fres = clamp(pow(1.0 - max(dot(n, viewDir), 0.0), 4.0), 0.0, 1.0);',
+        '  float cloud = fbm2(p * 0.24 + n.xz * 0.7 + vec2(t * 0.01, 0.0));',
+        '  vec3 skyRefl = mix(uFog, vec3(0.94, 0.96, 1.0), 0.16 + 0.2 * smoothstep(0.45, 0.75, cloud) * (1.0 - uNight * 0.9));',
+        '  vec3 nightRefl = mix(uMid * 0.75, vec3(0.14, 0.2, 0.34), 0.45);',
+        '  skyRefl = mix(skyRefl, nightRefl, smoothstep(0.25, 0.95, uNight));',
+        '  col = mix(col, skyRefl, fres * mix(0.28, 0.18, smoothstep(0.2, 0.9, uNight)));',
+        '  // 太阳：高光点 + 沿视线方向的一条反光柱（sparkle 只落在光柱里）',
+        '  vec3 flatV = normalize(vec3(viewDir.x, 0.001, viewDir.z));',
+        '  vec3 sunFlat = normalize(vec3(sunDir.x, 0.001, sunDir.z));',
+        '  float sunAlign = max(dot(flatV, sunFlat), 0.0);',
+        '  float sunPath = pow(sunAlign, 16.0);',
         '  vec3 halfV = normalize(viewDir + sunDir);',
-        '  float spec = pow(max(dot(n, halfV), 0.0), 80.0);',
-        '  float fres = pow(1.0 - max(dot(n, viewDir), 0.0), 3.0);',
-        '  vec3 fresCol = mix(vec3(0.93, 0.86, 0.74), uFog, uNight);',
-        '  col = mix(col, fresCol, fres * 0.22);',
-        '  float sp1 = sin(p.x * 9.0 + t * 2.3 + sin(p.y * 7.0 - t * 1.4) * 1.6);',
-        '  float sp2 = sin(p.y * 11.0 - t * 2.1 + sin(p.x * 8.0 + t * 1.1) * 1.6);',
-        '  float glint = smoothstep(0.94, 0.998, sp1 * 0.5 + sp2 * 0.5 + 0.5);',
-        '  float sunAlign = max(dot(normalize(vec3(viewDir.x, 0.02, viewDir.z)), normalize(vec3(sunDir.x, 0.02, sunDir.z))), 0.0);',
-        '  float glintScale = 1.0 - uNight * 0.35;',
-        '  col += uSunCol * (spec * 0.75 + glint * (0.05 + 0.25 * smoothstep(0.55, 0.95, sunAlign))) * glintScale;',
-        '  float moonAlign = max(dot(normalize(vec3(viewDir.x, 0.02, viewDir.z)), normalize(vec3(sunDir.x, 0.02, sunDir.z))), 0.0);',
-        '  float moonBand = smoothstep(0.35, 0.95, moonAlign);',
+        '  float spec = pow(max(dot(n, halfV), 0.0), 240.0);',
+        '  float sp1 = vnoise(p * 5.2 + n.xz * 2.6 + vec2(t * 1.1, -t * 0.8));',
+        '  float sp2 = vnoise(p * 12.0 - n.xz * 3.4 + vec2(-t * 1.6, t * 1.2));',
+        '  float spark = smoothstep(0.78, 0.97, sp1 * 0.55 + sp2 * 0.55);',
+        '  float sunGain = (spec * 1.35 + sunPath * (spark * 0.7 + 0.045) + sunPath * smoothstep(0.55, 1.05, hN) * 0.04) * sunUp;',
+        '  col += uSunCol * sunGain * 0.8;',
+        '  // 月亮：月光柱 + 细碎波光（用月亮方向，不是太阳方向）',
+        '  vec3 moonFlat = normalize(vec3(moonDir.x, 0.001, moonDir.z));',
+        '  float moonAlign = max(dot(flatV, moonFlat), 0.0);',
+        '  float moonPath = pow(moonAlign, 12.0);',
+        '  vec3 moonHalf = normalize(viewDir + moonDir);',
+        '  float moonSpec = pow(max(dot(n, moonHalf), 0.0), 200.0);',
         '  float moonShim = 0.55 + 0.45 * sin(p.y * 6.5 + sin(p.x * 3.4 - t * 0.9) * 1.8 + t * 1.2);',
-        '  col += mix(uSunCol, vec3(0.76, 0.86, 1.0), 0.55) * moonBand * moonShim * uNight * 0.22;',
+        '  float moonSp = smoothstep(0.7, 0.95, sp1 * 0.5 + sp2 * 0.5);',
+        '  float moonGain = (moonSpec * 1.2 + moonPath * (moonSp * 0.45 + 0.04) * 0.8 + moonPath * moonShim * 0.08) * uNight * uMoonGlow;',
+        '  col += vec3(0.78, 0.88, 1.0) * moonGain * 0.85;',
         '  float d = distance(cameraPosition, vWorld);',
         '  float fogF = smoothstep(30.0, 92.0, d);',
         '  col = mix(col, uFog, fogF);',
@@ -449,7 +535,7 @@
         '}'
       ].join('\n')
     }));
-    var water = new THREE.Mesh(new THREE.PlaneGeometry(300, 300, 48, 48), waterMat);
+    var water = new THREE.Mesh(new THREE.PlaneGeometry(300, 300, 64, 64), waterMat);
     water.rotation.x = -Math.PI / 2;
     water.position.y = -0.065;
     root.add(water);
@@ -882,7 +968,9 @@
     level.terrain.forEach(function (d) { terrainArea += d.r * d.r; });
     var areaK = Math.max(1, terrainArea / 74);
     function landmarkPts() {
-      return [level.camp, level.axe, level.spawn, camp].concat(level.trees, level.stars, reserved);
+      var pts = [level.camp, level.axe, level.spawn, camp].concat(level.trees, level.stars, reserved);
+      if (level.house) pts.push(level.house);
+      return pts;
     }
     function isFree(x, z, need) {
       var pts = landmarkPts();
@@ -891,6 +979,7 @@
         var d = Math.hypot(x - p.x, z - p.z);
         var min = need;
         if (p === level.camp || p === camp) min = Math.max(need, 2.15);
+        if (level.house && p === level.house) min = Math.max(need, 3.0);
         if (d < min) return false;
       }
       return true;
@@ -912,6 +1001,7 @@
         for (var i = 0; i < pts.length; i++) {
           var avoid = avoidDist || 1.1;
           if (pts[i] === level.camp || pts[i] === camp) avoid = 1.9;
+          if (level.house && pts[i] === level.house) avoid = Math.max(avoid, 3.0);
           if (reserved.indexOf(pts[i]) >= 0) avoid = Math.max(avoid, 1.4);
           if (Math.hypot(x - pts[i].x, z - pts[i].z) < avoid) { ok = false; break; }
         }
@@ -925,6 +1015,7 @@
     (function makeBoardwalk() {
       var main = level.terrain[0];
       var pts = [level.camp, level.axe, level.spawn].concat(level.trees, level.stars, reserved);
+      if (level.house) pts.push(level.house);
       var best = 0;
       var bestD = -1;
       for (var k = 0; k < 48; k++) {
@@ -1079,6 +1170,54 @@
       g.add(tip);
       g.position.set(x, y, z);
       g.rotation.y = Math.atan2(level.spawn.x - x, level.spawn.z - z);
+      return g;
+    }
+    // 神奇果（duang 果）：吃了走路会一duang一duang（开关道具）
+    function makeDuangFruit(x, y, z) {
+      var g = new THREE.Group();
+      var magicMat = track(new THREE.MeshLambertMaterial({ color: 0xb98cff, emissive: 0x6b3fd6, emissiveIntensity: 0.55 }));
+      var magicLight = track(new THREE.MeshLambertMaterial({ color: 0xfff0ff, emissive: 0xd9b8ff, emissiveIntensity: 0.6 }));
+      var leafMat = track(new THREE.MeshLambertMaterial({ color: 0x6fcf73 }));
+      var stem = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.045, 0.34, 6), M.woodDark);
+      stem.position.y = 0.17;
+      stem.castShadow = true;
+      g.add(stem);
+      var bobG = new THREE.Group();
+      bobG.position.y = 0.52;
+      var berry = new THREE.Mesh(new THREE.SphereGeometry(0.19, 16, 12), magicMat);
+      berry.castShadow = true;
+      bobG.add(berry);
+      var shine = new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 6), magicLight);
+      shine.position.set(0.07, 0.08, 0.12);
+      bobG.add(shine);
+      var leaf = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.18, 5), leafMat);
+      leaf.position.set(0.07, 0.24, -0.02);
+      leaf.rotation.z = -0.7;
+      leaf.rotation.x = 0.2;
+      bobG.add(leaf);
+      g.add(bobG);
+      duangBob = bobG;
+      duangBerry = berry;
+      var glowTex = track(SF.makeGlowTexture());
+      var glow = new THREE.Mesh(
+        new THREE.PlaneGeometry(2.0, 2.0),
+        track(new THREE.MeshBasicMaterial({
+          map: glowTex, color: 0xc9a2ff, transparent: true, opacity: 0.4,
+          depthWrite: false, blending: THREE.AdditiveBlending
+        }))
+      );
+      glow.rotation.x = -Math.PI / 2;
+      glow.position.y = 0.05;
+      g.add(glow);
+      duangGlow = glow;
+      duangSparkles = [];
+      for (var i = 0; i < 3; i++) {
+        var sp = new THREE.Mesh(new THREE.SphereGeometry(0.028, 6, 5), track(new THREE.MeshBasicMaterial({ color: 0xffe9ff })));
+        sp.userData.a = (i / 3) * Math.PI * 2;
+        g.add(sp);
+        duangSparkles.push(sp);
+      }
+      g.position.set(x, y, z);
       return g;
     }
     function makeRockingHorse(x, y, z) {
@@ -1260,6 +1399,16 @@
     }
     placeAroundCamp(makeCat, Math.PI * 0.95, 2.3, 0.7);
     placeAroundCamp(makeCampfire, -Math.PI * 1.35, 2.9, 0.9);
+    if (level.duang) {
+      var dfx = level.duang.x, dfz = level.duang.z;
+      var dfy = heightAt(dfx, dfz);
+      if (dfy >= 0) {
+        duangGroup = makeDuangFruit(dfx, dfy, dfz);
+        root.add(duangGroup);
+        duangPos = { x: dfx, z: dfz, y: dfy };
+        reserved.push({ x: dfx, z: dfz });
+      }
+    }
 
     // 踏脚石：从出生点通向斧子的小径（纯装饰）
     (function makeStones() {
@@ -1302,6 +1451,7 @@
           var mx = tr.x + Math.cos(a) * rr;
           var mz = tr.z + Math.sin(a) * rr;
           if (heightAt(mx, mz) !== 0) continue;
+          if (level.house && Math.hypot(mx - level.house.x, mz - level.house.z) < 2.8) continue;
           var g = new THREE.Group();
           var stem = new THREE.Mesh(stemGeo, M.shell);
           stem.position.y = 0.09;
@@ -1799,6 +1949,20 @@
         duangScale(campfire.g, 1, duangStep(campfireDuang, dt));
       }
       // 猫：尾巴晃 + 呼吸
+      // 神奇果：果子上下一duang一duang + 小光点绕着飞（吃了之后更亮）
+      if (duangGroup) {
+        var duangOn = !!(state && state.duangPower);
+        if (duangBob) duangBob.position.y = 0.52 + Math.sin(time * 2.2) * 0.055;
+        duangGroup.rotation.y += dt * (duangOn ? 1.6 : 0.6);
+        if (duangBerry) duangBerry.scale.setScalar(1 + Math.sin(time * (duangOn ? 6 : 3.2)) * 0.07);
+        if (duangGlow) duangGlow.material.opacity = (duangOn ? 0.62 : 0.36) + Math.sin(time * 2.8) * 0.08;
+        for (var dsi = 0; dsi < duangSparkles.length; dsi++) {
+          var dsp = duangSparkles[dsi];
+          var da = dsp.userData.a + time * (duangOn ? 2.2 : 1.1);
+          dsp.position.set(Math.cos(da) * 0.32, 0.52 + Math.sin(da * 2 + dsi) * 0.09, Math.sin(da) * 0.32);
+          dsp.visible = duangOn || Math.sin(time * 3 + dsi * 2) > -0.25;
+        }
+      }
       if (catTail) catTail.rotation.y = Math.sin(time * 1.5) * 0.45 + Math.sin(time * 2.3 + 1) * 0.15;
       if (catHead) catHead.rotation.x = Math.sin(time * 0.6) * 0.06;
       if (catGroup) {
@@ -2035,6 +2199,8 @@
       waterUniforms.uNight.value = p.night;
       var lel = p.lightEl, laz = p.lightAz;
       waterUniforms.uSunDir.value.set(Math.cos(lel) * Math.sin(laz), Math.sin(lel), Math.cos(lel) * Math.cos(laz));
+      waterUniforms.uMoonDir.value.set(Math.cos(mel) * Math.sin(maz), Math.sin(mel), Math.cos(mel) * Math.cos(maz));
+      waterUniforms.uMoonGlow.value = p.moonGlow;
       cloudMat.color.setRGB(p.cloud[0], p.cloud[1], p.cloud[2], THREE.SRGBColorSpace);
       nightNow = p.night;
     }
@@ -2112,6 +2278,7 @@
       burstFirework: burstFirework,
       mushroomSpots: function () { return mushrooms.map(function (m) { return { x: m.x, z: m.z }; }); },
       signPos: signPos,
+      duangPos: duangPos,
       decorCounts: decorCounts,
       setPalette: setPalette,
       update: update,

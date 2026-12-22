@@ -608,6 +608,74 @@
     }
     .collect-panel .btn { margin-top: 14px; }
 
+    /* 图纸造房：三张图纸卡片 */
+    #overlayBlueprint { background: rgba(40, 56, 70, 0.45); padding: 16px; }
+    .bp-panel {
+      width: min(560px, 100%);
+      max-height: calc(100vh - 32px);
+      max-height: calc(100dvh - 32px);
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      -webkit-overflow-scrolling: touch;
+      padding: 20px 20px 18px;
+      text-align: left;
+    }
+    .bp-panel h2, .bp-panel .sub { text-align: center; }
+    .bp-list { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+    .bp-card {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      width: 100%;
+      min-height: 64px;
+      padding: 10px 12px;
+      text-align: left;
+      color: var(--ink);
+      border: 1.5px solid rgba(111, 93, 79, 0.16);
+      border-radius: 16px;
+      background: rgba(255, 255, 255, 0.82);
+      box-shadow: 0 2px 0 rgba(70, 46, 28, 0.06);
+    }
+    .bp-card:active { transform: scale(0.99); }
+    .bp-card.on {
+      border-color: rgba(63, 154, 158, 0.65);
+      box-shadow: 0 0 0 2px rgba(63, 154, 158, 0.22);
+      background: rgba(255, 255, 255, 0.96);
+    }
+    .bp-card.lack { opacity: .74; }
+    .bp-card:disabled { cursor: default; }
+    .bp-swatch {
+      position: relative;
+      width: 44px;
+      height: 44px;
+      border-radius: 12px;
+      flex: none;
+      box-shadow: inset 0 -8px 0 rgba(0, 0, 0, 0.13);
+    }
+    .bp-swatch i {
+      position: absolute;
+      left: 5px;
+      right: 5px;
+      top: -9px;
+      height: 25px;
+      display: block;
+      clip-path: polygon(50% 0, 100% 100%, 0 100%);
+      border-radius: 4px;
+    }
+    .bp-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+    .bp-body b { font-size: 15px; }
+    .bp-body small { font-size: 11.5px; color: var(--ink-soft); font-weight: 600; }
+    .bp-body em { font-style: normal; font-size: 11.5px; color: var(--teal); font-weight: 800; }
+    .bp-tag { font-size: 11px; color: var(--ink-soft); font-weight: 700; }
+    .bp-card.lack .bp-tag { color: var(--coral-dark); }
+    .bp-card.on .bp-tag { color: var(--teal); }
+    .bp-panel .btn { margin-top: 12px; width: 100%; }
+
+    /* 进屋后收起岛上的操作 HUD，只剩提示条（看收藏/开门/睡觉都按提示条或 E） */
+    body.in-interior #freeCard,
+    body.in-interior #stickyBar,
+    body.in-interior #actions { display: none; }
+
     /* ---------- 手机 / 窄屏：JS 按逻辑视口宽 ≤ 760 加 html.sf-narrow ---------- */
     html.sf-narrow #topRight { gap: 3px; }
     html.sf-narrow .pill { height: 40px; padding: 0 6px; font-size: 12px; }
@@ -740,6 +808,14 @@
     html.sf-landscape .btn { min-height: 44px; font-size: 13px; margin-top: 6px; }
     html.sf-landscape .controls-help { display: none; }
     html.sf-landscape .collect-panel { padding: 12px 16px; width: min(520px, 100%); }
+    html.sf-landscape .bp-panel { padding: 12px 16px; width: min(600px, 100%); }
+    html.sf-landscape .bp-card { min-height: 54px; padding: 6px 10px; gap: 9px; }
+    html.sf-landscape .bp-swatch { width: 34px; height: 34px; }
+    html.sf-landscape .bp-swatch i { height: 20px; top: -7px; }
+    html.sf-landscape .bp-list { gap: 6px; margin-top: 6px; }
+    html.sf-landscape .bp-body b { font-size: 13px; }
+    html.sf-landscape .bp-body small, html.sf-landscape .bp-body em, html.sf-landscape .bp-tag { font-size: 10.5px; }
+    html.sf-landscape .bp-panel .btn { margin-top: 8px; }
     html.sf-landscape .collect-section { margin-bottom: 8px; }
     html.sf-landscape .collect-section > b { margin-bottom: 4px; font-size: 11px; }
     html.sf-landscape .collect-list { gap: 4px; }
@@ -866,9 +942,9 @@
     <div class="start-card">
       <span class="kicker">STICKY FEET ISLAND</span>
       <h1 class="title">黏脚小岛</h1>
-      <p class="tagline">太阳正好，海风慢慢 —— 逛逛岛、种点菜、钓钓鱼，再搭个秘密基地</p>
+      <p class="tagline">太阳正好，海风慢慢 —— 逛逛岛、种点菜、钓钓鱼，再搭个秘密基地、盖间小屋</p>
       <button type="button" class="free-roam-btn" id="startFreeBtn"><b>上岛 · 随便逛逛</b><span>不赶任务，看海发呆也行</span></button>
-      <div class="help-line">点地 / 横屏摇杆走路 · 拿斧子砍树 · 按 E 或点提示条互动（种菜 / 钓鱼 / 秘密基地 / 空投箱）· 1 2 3 切黏度 · 拖画布转视角</div>
+      <div class="help-line">点地 / 横屏摇杆走路 · 拿斧子砍树 · 按 E 或点提示条互动（种菜 / 钓鱼 / 秘密基地 / 空投箱 / 图纸盖房）· 1 2 3 切黏度 · 拖画布转视角</div>
     </div>
   </div>
 
@@ -885,7 +961,7 @@
         <b>走路</b>：点地面 / 手机横屏左下摇杆 / WASD / 方向键<br>
         <b>跳</b>：按住【跳】或空格蓄力，松手起跳；超黏跳最远、走得最慢<br>
         <b>砍树</b>：点【拿】捡斧子，再点【砍】或直接点树（手机按住【砍】连劈）<br>
-        <b>互动</b>：种菜 / 钓鱼 / 秘密基地 / 空投箱，靠近后按 E 或点提示条<br>
+        <b>互动</b>：种菜 / 钓鱼 / 秘密基地 / 空投箱 / 图纸盖房，靠近后按 E 或点提示条<br>
         <b>镜头</b>：按住画布拖 / 滚轮 / 双指捏合
       </div>
     </div>
@@ -903,14 +979,24 @@
     </div>
   </div>
 
+  <div class="overlay hidden" id="overlayBlueprint">
+    <div class="panel bp-panel">
+      <h2>图纸造房</h2>
+      <p class="sub" id="bpNote">挑一张图纸，攒够材料就能盖；盖好能进屋，里面是另一个小世界</p>
+      <div id="bpList" class="bp-list"></div>
+      <button type="button" class="btn" id="bpClose">先不盖</button>
+    </div>
+  </div>
+
   <!-- three.js r160.1 MIT -->
   <script src="vendor/three.min.js"></script>
-  <script src="src/config.js?v=14"></script>
-  <script src="src/audio.js?v=14"></script>
-  <script src="src/character.js?v=14"></script>
-  <script src="src/world.js?v=14"></script>
-  <script src="src/cozy.js?v=14"></script>
-  <script src="src/airdrop.js?v=14"></script>
-  <script src="src/game.js?v=14"></script>
+  <script src="src/config.js?v=17"></script>
+  <script src="src/audio.js?v=17"></script>
+  <script src="src/character.js?v=17"></script>
+  <script src="src/world.js?v=17"></script>
+  <script src="src/cozy.js?v=17"></script>
+  <script src="src/airdrop.js?v=17"></script>
+  <script src="src/house.js?v=17"></script>
+  <script src="src/game.js?v=17"></script>
 </body>
 </html>

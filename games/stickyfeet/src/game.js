@@ -97,7 +97,8 @@
   function drawFrame() {
     renderTick++;
     if (lowCpu && (renderTick % 4) !== 0) return;
-    renderer.render(scene, camera);
+    if (state.place === 'interior' && state.interior) renderer.render(state.interior.scene, state.interior.camera);
+    else renderer.render(scene, camera);
   }
   var canvas = renderer.domElement;
   canvas.id = 'game-canvas';
@@ -158,6 +159,9 @@
       base.muted = !!s.muted;
       base.seenHelp = !!s.seenHelp;
       if (s.cozy && typeof s.cozy === 'object') base.cozy = s.cozy;
+      if (s.house && typeof s.house === 'object') {
+        base.house = SF.HouseLogic ? SF.HouseLogic.normalize(s.house) : { built: null };
+      }
     } catch (e) { /* 无 localStorage 时内存存档 */ }
     return base;
   }
@@ -173,6 +177,19 @@
     writeSave();
   }
   function disposeCozy() {
+    if (state.interior) {
+      try { if (state.interior.dispose) state.interior.dispose(); } catch (e) { /* ignore */ }
+      state.interior = null;
+    }
+    if (state.house) {
+      try { if (state.house.dispose) state.house.dispose(); } catch (e) { /* ignore */ }
+      state.house = null;
+    }
+    if (state.place === 'interior') {
+      state.place = 'island';
+      document.body.classList.remove('in-interior');
+      if (state.char) state.char.setVisible(true);
+    }
     if (state.airdrop) {
       try { if (state.airdrop.dispose) state.airdrop.dispose(); } catch (e) { /* ignore */ }
       state.airdrop = null;
@@ -250,7 +267,8 @@
         { n: '海星', v: state.stars + '/' + (state.level ? state.level.stars.length : 6), on: state.stars > 0 },
         { n: '木头', v: String(state.wood), on: state.wood > 0 },
         { n: '小岛小事', v: done + '/' + total, on: done > 0 },
-        { n: '秘密基地', v: b.stage + '/' + b.maxStage, on: b.stage > 0 }
+        { n: '秘密基地', v: b.stage + '/' + b.maxStage, on: b.stage > 0 },
+        { n: '小房子', v: houseBuiltName() || '还没盖', on: !!houseBuiltName() }
       ];
       var sHtml = '';
       for (var si = 0; si < stats.length; si++) {
@@ -280,6 +298,203 @@
     if (!state.collectFromMenu) state.paused = false;
     state.collectFromMenu = false;
     SF.Audio.sfx('ui');
+  }
+
+  // ---------- P3-B 图纸造房 + 室内小世界 ----------
+  function hex6(n) { return ('000000' + (n >>> 0).toString(16)).slice(-6); }
+  function houseStock() {
+    if (state.cozy && state.cozy.getState) {
+      var cs = state.cozy.getState();
+      return { crops: cs.crops || {}, fish: cs.fish || {} };
+    }
+    return { crops: {}, fish: {} };
+  }
+  function houseBuiltName() {
+    if (!SF.HouseLogic) return '';
+    var n = SF.HouseLogic.normalize(state.save.house);
+    var def = n.built ? SF.HouseLogic.get(n.built) : null;
+    return def ? def.name : '';
+  }
+  function houseInfo() {
+    if (!SF.HouseLogic) return { built: null, blueprint: null, list: [] };
+    return SF.HouseLogic.info(state.save.house, state.wood, houseStock());
+  }
+  function updateBlueprintUI() {
+    var listEl = $('bpList');
+    if (!listEl) return;
+    var info = houseInfo();
+    var html = '';
+    for (var i = 0; i < info.list.length; i++) {
+      var b = info.list[i];
+      var cls = 'bp-card' + (b.isBuilt ? ' on' : '') + (b.affordable ? '' : ' lack');
+      var tag = b.isBuilt ? '现在住这里' : (b.freeSwitch ? '换图纸 · 免费' : (b.affordable ? '备齐啦 · 可以盖' : '材料还不够'));
+      if (b.missing && b.missing.length) tag += '：' + b.missing.join('，');
+      html += '<button type="button" class="' + cls + '" data-bp="' + b.id + '"' + (b.isBuilt ? ' disabled' : '') + '>' +
+        '<span class="bp-swatch" style="background:#' + hex6(b.theme.wall) + '"><i style="background:#' + hex6(b.theme.roof) + '"></i></span>' +
+        '<span class="bp-body"><b>' + b.name + '</b><small>' + b.tagline + '</small>' +
+        '<em>' + b.costText + (b.freeSwitch ? '（换图纸不用再备料）' : '') + '</em>' +
+        '<span class="bp-tag">' + tag + '</span></span></button>';
+    }
+    listEl.innerHTML = html;
+    var note = $('bpNote');
+    if (note) {
+      note.textContent = info.built
+        ? '已经盖了「' + info.blueprint.name + '」——换个图纸改造不用再备料'
+        : '挑一张图纸，攒够材料就能盖；盖好能进屋，里面是另一个小世界';
+    }
+  }
+  function openBlueprint() {
+    if (state.phase !== 'playing' || state.paused || state.place !== 'island') return;
+    state.blueprintOpen = true;
+    state.paused = true;
+    if (state.charging) cancelCharge();
+    if (state.fishing) cancelFishing(true);
+    SF.Audio.init();
+    SF.Audio.sfx('ui');
+    updateBlueprintUI();
+    var el = $('overlayBlueprint');
+    if (el) el.classList.remove('hidden');
+  }
+  function closeBlueprint(silent) {
+    if (!state.blueprintOpen) return;
+    state.blueprintOpen = false;
+    var el = $('overlayBlueprint');
+    if (el) el.classList.add('hidden');
+    state.paused = false;
+    if (!silent) SF.Audio.sfx('ui');
+    state.hintText = '';
+    refreshHint(true);
+  }
+  function tryBuildHouse(id) {
+    if (!SF.HouseLogic || state.phase !== 'playing') return { ok: false };
+    if (!state.save.house || typeof state.save.house !== 'object') state.save.house = { built: null };
+    var stock = houseStock();
+    var r = SF.HouseLogic.build(state.save.house, id, state.wood, stock);
+    if (!r.ok) {
+      if (!r.same) {
+        SF.Audio.sfx('locked');
+        if (r.missing && r.missing.length) toast('材料还不够：' + r.missing.join('，'));
+      }
+      updateBlueprintUI();
+      return r;
+    }
+    if (!r.free) {
+      var payRes = (state.cozy && state.cozy.pay) ? state.cozy.pay(r.cost) : { ok: true };
+      if (payRes && payRes.ok === false) {
+        // 兜底：库存对不上，回滚
+        state.save.house.built = null;
+        SF.Audio.sfx('locked');
+        updateBlueprintUI();
+        return { ok: false, missing: payRes.missing || [] };
+      }
+      state.wood -= r.cost.wood;
+      if (state.wood < 0) state.wood = 0;
+    }
+    if (state.house) state.house.setBuilt(r.built);
+    if (state.cozy) syncCozySave(); else writeSave();
+    var hx = state.house ? state.house.spot.x : state.pos.x;
+    var hz = state.house ? state.house.spot.z : state.pos.z;
+    var hy = state.world ? state.world.heightAt(hx, hz) : 0;
+    if (state.world && state.world.burstSparkle) {
+      state.world.burstSparkle(hx, hy + 1.5, hz, 16);
+      state.world.burstDust(hx, hy + 0.15, hz, 8);
+    }
+    if (state.world && state.world.burstFirework) state.world.burstFirework(hx, hy + 3.0, hz);
+    floater((r.free ? '改造：' : '盖好啦：') + r.blueprint.name, hx, hy + 2.4, hz, 'star');
+    closeBlueprint(true);
+    SF.Audio.sfx('build');
+    toast(r.free ? '房子换个样子啦：' + r.blueprint.name : r.blueprint.name + '盖好啦！进屋看看～');
+    updateCollectUI();
+    state.hintText = '';
+    refreshHint(true);
+    return r;
+  }
+  function enterInterior() {
+    if (state.phase !== 'playing' || state.place === 'interior' || !state.house || !SF.createInterior) return false;
+    var n = SF.HouseLogic.normalize(state.save.house);
+    if (!n.built) return false;
+    if (state.fishing) cancelFishing(true);
+    if (state.charging) cancelCharge();
+    state.job = null;
+    state.hasGoal = false;
+    state.landing = null;
+    landPreview.visible = false;
+    state.chopT = 0;
+    state.chopTree = null;
+    state.chopHit = false;
+    state.chopFree = false;
+    state.swingQueued = false;
+    keys.clear();
+    resetJoy();
+    resetActHold();
+    state.interior = SF.createInterior(n.built, { aspect: view.w / view.h, duangPower: state.duangPower });
+    if (!state.interior) return false;
+    state.place = 'interior';
+    if (state.char) state.char.setVisible(false);
+    var introEl = $('intro');
+    if (introEl) introEl.classList.remove('show');
+    state.interact = null;
+    state.hintText = '';
+    document.body.classList.add('in-interior');
+    SF.Audio.sfx('creak');
+    state.interior.update(0, { axis: { x: 0, z: 0, on: false, mag: 0 }, duangPower: state.duangPower });
+    state.interact = state.interior.interact;
+    refreshHint(true);
+    return true;
+  }
+  function exitInterior() {
+    if (state.place !== 'interior') return;
+    if (state.interior) {
+      try { if (state.interior.dispose) state.interior.dispose(); } catch (e) { /* ignore */ }
+      state.interior = null;
+    }
+    state.place = 'island';
+    document.body.classList.remove('in-interior');
+    if (state.char) state.char.setVisible(true);
+    var hp = state.house && state.house.frontPos ? state.house.frontPos() : null;
+    if (hp && state.world) {
+      var h = state.world.heightAt(hp.x, hp.z);
+      if (h >= 0) {
+        state.pos.set(hp.x, 0, hp.z);
+        state.prevX = hp.x;
+        state.prevZ = hp.z;
+        state.feetY = h;
+        state.floorY = h;
+        state.grounded = true;
+        state.vy = 0;
+        state.speed = 0;
+        state.moving = false;
+        state.velx = 0;
+        state.velz = 0;
+        state.yaw = hp.yaw;
+        state.lastSafe = { x: hp.x, z: hp.z, y: h };
+        state.lastIsland = islandIndexOf(hp.x, hp.z);
+        if (state.char) state.char.reset(state.pos, h, state.yaw);
+      }
+    }
+    state.camReady = false;
+    state.interact = null;
+    state.hintText = '';
+    refreshHint(true);
+    SF.Audio.sfx('ui');
+  }
+  function sleepInHouse() {
+    state.tod = 0.93;
+    SF.Audio.sfx('ui');
+    toast('睡了个好觉，天亮了～');
+    state.hintText = '';
+    refreshHint(true);
+  }
+  function updateInterior(dt) {
+    var it = state.interior;
+    if (!it) { exitInterior(); return; }
+    var ev = it.update(dt, { axis: inputAxis(), duangPower: state.duangPower });
+    state.interact = it.interact;
+    if (ev && ev.arrived && it.interact) {
+      state.interact = it.interact;
+      doInteract();
+    }
+    refreshHint(false);
   }
 
   // ---------- 状态 ----------
@@ -347,7 +562,12 @@
     celebrate: 0,
     celebrateSpawn: 0,
     lastIsland: -1,
-    landing: null
+    landing: null,
+    duangPower: false,
+    place: 'island', // island | interior
+    interior: null,
+    house: null,
+    blueprintOpen: false
   };
 
   var FREE_TASK_LABELS = { chop: '砍树', island: '跳岛', sea: '看海', horse: '摇木马', cat: '找猫', fire: '烤火' };
@@ -531,14 +751,13 @@
     state.level = SF.FREE;
     state.levelId = 'free';
     state.world = SF.createWorld(scene, state.level);
+    state.house = SF.createHouse ? SF.createHouse(scene, state.world, state.level, state.save.house) : null;
+    state.place = 'island';
+    state.blueprintOpen = false;
+    document.body.classList.remove('in-interior');
     if (!state.char) {
       state.char = SF.createCharacter(scene, heightAtCurrent);
-      state.char.onFootLand(function (x, y, z) {
-        if (state.phase === 'playing' && state.world) {
-          state.world.burstDust(x, y, z, 3);
-          SF.Audio.sfx('step');
-        }
-      });
+      bindCharFootLand();
     }
     var sp = state.level.spawn;
     var fy = state.world.heightAt(sp.x, sp.z);
@@ -546,8 +765,10 @@
     state.feetY = fy;
     state.floorY = fy;
     state.yaw = sp.face;
+    state.char.setVisible(true);
     state.char.reset(state.pos, fy, sp.face);
     state.char.setRingColor(SF.PRESETS[0].ring);
+    state.duangPower = false;
     state.char.update(0.016, idleCharState());
   }
 
@@ -555,8 +776,20 @@
     return {
       pos: state.pos, feetY: state.feetY, yaw: state.yaw, speed: 0, velx: 0, velz: 0,
       moving: false, grounded: true, preset: SF.PRESETS[0], charging: false, charge: 0,
-      chop: -1, swingStyle: 0, swingVar: 0, holdingAxe: false, land: 0, dip: 0, vy: 0
+      chop: -1, swingStyle: 0, swingVar: 0, holdingAxe: false, land: 0, dip: 0, vy: 0,
+      duangPower: false
     };
+  }
+
+  function bindCharFootLand() {
+    if (!state.char) return;
+    state.char.onFootLand(function (x, y, z) {
+      if (state.phase === 'playing' && state.world) {
+        state.world.burstDust(x, y, z, state.duangPower ? 5 : 3);
+        SF.Audio.sfx(state.duangPower ? 'duang' : 'step');
+        if (state.duangPower) state.world.burstSparkle(x, y + 0.12, z, 2);
+      }
+    });
   }
 
   function startLevel(id) {
@@ -572,24 +805,24 @@
     state.levelId = 'free';
     state.level = SF.FREE;
     state.world = SF.createWorld(scene, state.level);
+    state.house = SF.createHouse ? SF.createHouse(scene, state.world, state.level, state.save.house) : null;
     state.cozy = SF.createCozy ? SF.createCozy(scene, state.world, state.level, state.save.cozy) : null;
     state.airdrop = SF.createAirdrop ? SF.createAirdrop(scene, state.world, state.level) : null;
     if (!state.char) {
       state.char = SF.createCharacter(scene, heightAtCurrent);
-      state.char.onFootLand(function (x, y, z) {
-        if (state.phase === 'playing' && state.world) {
-          state.world.burstDust(x, y, z, 3);
-          SF.Audio.sfx('step');
-        }
-      });
+      bindCharFootLand();
     }
     state.phase = 'playing';
     state.paused = false;
+    state.place = 'island';
+    state.blueprintOpen = false;
+    document.body.classList.remove('in-interior');
     state.time = 0;
     state.tod = 0.24;
     state.stars = 0;
     state.wood = 0;
     state.held = null;
+    state.duangPower = false;
     state.job = null;
     state.hasGoal = false;
     state.charging = false;
@@ -644,6 +877,8 @@
     $('overlayMenu').classList.add('hidden');
     var collectEl = $('overlayCollect');
     if (collectEl) collectEl.classList.add('hidden');
+    var bpEl = $('overlayBlueprint');
+    if (bpEl) bpEl.classList.add('hidden');
     $('hud').classList.remove('hidden');
     refreshPresetButtons();
     updateActButton();
@@ -660,6 +895,10 @@
 
   function backToMenu() {
     closeMenu();
+    if (state.place === 'interior') exitInterior();
+    state.blueprintOpen = false;
+    var bpEl = $('overlayBlueprint');
+    if (bpEl) bpEl.classList.add('hidden');
     state.cinema = null;
     state.interact = null;
     state.landing = null;
@@ -775,7 +1014,9 @@
     var lv = state.level;
     if (!lv) return;
     var h = '';
-    if (state.fishing) {
+    if (state.place === 'interior') {
+      h = state.interact ? state.interact.hint : '屋里暖暖的 · 点地走走，靠近床、收藏柜或门按 E';
+    } else if (state.fishing) {
       var fs = state.cozy && state.cozy.fishState ? state.cozy.fishState() : 'wait';
       h = fs === 'bite' ? '咬钩啦！按 E、点这里或右下【收】收竿' : '等鱼儿咬钩… 按 E 收竿 · 移动就收线';
     } else if (state.cinema) {
@@ -835,12 +1076,18 @@
       return;
     }
     if (e.code === 'Escape') {
-      if (state.collectOpen) closeCollect();
+      if (state.blueprintOpen) closeBlueprint();
+      else if (state.collectOpen) closeCollect();
       else if (state.paused) closeMenu();
       else openMenu();
       return;
     }
     if (state.paused) return;
+    if (state.place === 'interior') {
+      keys.add(e.code);
+      if (e.code === 'KeyE' && !e.repeat && state.interact) doInteract();
+      return;
+    }
     if (state.cinema) {
       if (e.code === 'KeyE' && !e.repeat) doInteract();
       else if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].indexOf(e.code) >= 0) doInteract();
@@ -1060,6 +1307,17 @@
     if (collectClose) collectClose.addEventListener('click', function () {
       closeCollect();
     });
+    var bpClose = $('bpClose');
+    if (bpClose) bpClose.addEventListener('click', function () {
+      closeBlueprint();
+    });
+    var bpList = $('bpList');
+    if (bpList) bpList.addEventListener('click', function (e) {
+      var card = e.target && e.target.closest ? e.target.closest('.bp-card') : null;
+      if (!card || card.disabled) return;
+      var id = card.getAttribute('data-bp');
+      if (id) tryBuildHouse(id);
+    });
     var hintBarEl = $('hintBar');
     if (hintBarEl) hintBarEl.addEventListener('click', function () {
       if (state.phase === 'playing' && !state.paused &&
@@ -1130,6 +1388,7 @@
       p.lastY = lp.y;
       if (state.phase !== 'playing') return;
       if (state.paused) return;
+      if (state.place === 'interior') return;
       if (activePointers.size >= 2 && state.pinch) {
         var ps = Array.from(activePointers.values());
         var d = Math.hypot(ps[0].lastX - ps[1].lastX, ps[0].lastY - ps[1].lastY);
@@ -1162,6 +1421,7 @@
     });
     canvas.addEventListener('wheel', function (e) {
       e.preventDefault();
+      if (state.place === 'interior') return;
       state.cam.dist = clamp(state.cam.dist + e.deltaY * 0.0022, 3.0, 12);
     }, { passive: false });
     canvas.addEventListener('contextmenu', function (e) { e.preventDefault(); });
@@ -1169,6 +1429,10 @@
 
   function handleTap(lp) {
     if (state.phase !== 'playing' || state.paused || state.dying > 0) return;
+    if (state.place === 'interior') {
+      if (state.interior) state.interior.tap(lp, view.w, view.h);
+      return;
+    }
     if (state.cinema) { doInteract(); return; }
     if (state.fishing) { doInteract(); return; }
     // lp 已是逻辑视口坐标（整页旋转时 canvas 仍铺满逻辑视口）
@@ -1227,7 +1491,7 @@
   }
 
   function startCharge() {
-    if (state.phase !== 'playing' || state.paused || state.dying > 0 || state.cinema || state.fishing) return;
+    if (state.phase !== 'playing' || state.paused || state.dying > 0 || state.cinema || state.fishing || state.place !== 'island') return;
     if (!state.grounded || state.charging) return;
     state.charging = true;
     state.charge = 0;
@@ -1295,7 +1559,7 @@
   }
 
   function pressAct() {
-    if (state.phase !== 'playing' || state.paused || state.dying > 0 || state.cinema || state.fishing) return;
+    if (state.phase !== 'playing' || state.paused || state.dying > 0 || state.cinema || state.fishing || state.place !== 'island') return;
     if (state.charging) return;
     if (state.held !== 'axe') {
       if (!SF.canWalkStraight(state.level, state.pos.x, state.pos.z, state.world.axeState.x, state.world.axeState.z)) {
@@ -1315,7 +1579,7 @@
   }
 
   function pressDrop() {
-    if (state.phase !== 'playing' || state.paused || state.dying > 0 || state.cinema || state.fishing) return;
+    if (state.phase !== 'playing' || state.paused || state.dying > 0 || state.cinema || state.fishing || state.place !== 'island') return;
     if (state.held !== 'axe') return;
     state.held = null;
     if (state.job && state.job.type === 'chop') state.job = null;
@@ -1427,7 +1691,7 @@
   }
 
   function freeSwing() {
-    if (state.phase !== 'playing' || state.paused || state.dying > 0 || state.cinema) return;
+    if (state.phase !== 'playing' || state.paused || state.dying > 0 || state.cinema || state.place !== 'island') return;
     if (state.held !== 'axe') return;
     if (state.chopT > 0) {
       state.swingQueued = true; // 连按接力下一刀
@@ -1555,6 +1819,39 @@
       var df = Math.hypot(state.pos.x - fp.x, state.pos.z - fp.z);
       if (df < bestD) { bestD = df; best = { type: 'fire', hint: '烤烤火 · 按 E 或点这里' }; }
     }
+    var dp = state.world.duangPos;
+    if (dp) {
+      var dd = Math.hypot(state.pos.x - dp.x, state.pos.z - dp.z);
+      if (dd < bestD) {
+        bestD = dd;
+        best = {
+          type: 'duang',
+          hint: state.duangPower ? '再吃一颗神奇果 · 停下 duang duang' : '吃一颗神奇果 · 一直duang一duang'
+        };
+      }
+    }
+    // P3-B：图纸桌 / 家门
+    if (state.house) {
+      var hs = state.house.spots();
+      if (hs && hs.table) {
+        var dtb = Math.hypot(state.pos.x - hs.table.x, state.pos.z - hs.table.z);
+        if (dtb < bestD) {
+          bestD = dtb;
+          var hb = state.save.house && SF.HouseLogic ? SF.HouseLogic.normalize(state.save.house).built : null;
+          best = {
+            type: 'blueprint',
+            hint: hb ? '换个图纸改造房子 · 按 E 或点这里' : '看看图纸 · 盖一座小房子 · 按 E 或点这里'
+          };
+        }
+      }
+      if (hs && hs.door) {
+        var hdr = Math.hypot(state.pos.x - hs.door.x, state.pos.z - hs.door.z);
+        if (hdr < bestD) {
+          bestD = hdr;
+          best = { type: 'home', hint: '进屋歇歇 · 按 E 或点这里' };
+        }
+      }
+    }
     // P2：小菜园 / 钓鱼点 / 秘密基地
     var spots = state.cozy && state.cozy.spots ? state.cozy.spots() : null;
     if (spots) {
@@ -1611,6 +1908,14 @@
 
   function doInteract() {
     if (state.phase !== 'playing' || state.paused || state.dying > 0) return;
+    if (state.place === 'interior') {
+      var iti = state.interact;
+      if (!iti) return;
+      if (iti.type === 'homeDoor') exitInterior();
+      else if (iti.type === 'homeBed') sleepInHouse();
+      else if (iti.type === 'homeShelf') openCollect(false);
+      return;
+    }
     if (state.cinema) { exitCinema(); return; }
     if (state.fishing) {
       var fr = state.cozy ? state.cozy.fishAction() : null;
@@ -1650,8 +1955,26 @@
       SF.Audio.sfx('ui');
       floater('暖烘烘～', state.pos.x, state.feetY + 1.0, state.pos.z);
       markFreeTask('fire');
+    } else if (it.type === 'duang') {
+      state.duangPower = !state.duangPower;
+      var dp = state.world.duangPos;
+      if (state.duangPower) {
+        SF.Audio.sfx('magic');
+        if (dp) state.world.burstSparkle(dp.x, dp.y + 0.65, dp.z, 14);
+        state.world.burstSparkle(state.pos.x, state.feetY + 1.1, state.pos.z, 6);
+        floater('duang duang！', state.pos.x, state.feetY + 1.3, state.pos.z, 'star');
+        toast('吃了神奇果：整个人一直duang一duang～');
+      } else {
+        SF.Audio.sfx('ui');
+        floater('力量收回啦', state.pos.x, state.feetY + 1.2, state.pos.z);
+        toast('神奇力量收起来了，再吃一颗还能duang');
+      }
     } else if (it.type === 'fishing') {
       startFishing(it);
+    } else if (it.type === 'blueprint') {
+      openBlueprint();
+    } else if (it.type === 'home') {
+      enterInterior();
     } else if (it.type === 'garden') {
       var gr = state.cozy ? state.cozy.gardenUse(it.index) : null;
       if (gr && gr.ok) {
@@ -2085,6 +2408,7 @@
     var lv = state.level;
     if (!lv) return;
     state.world.update(dt, state.menuTime, null);
+    if (state.house) state.house.update(dt, state.menuTime, null);
     state.char.update(dt, idleCharState());
     // 镜头慢绕
     var ang = state.menuTime * 0.08 + 0.6;
@@ -2180,6 +2504,12 @@
       requestAnimationFrame(frame);
       return;
     }
+    if (state.place === 'interior') {
+      updateInterior(rawDt);
+      drawFrame();
+      requestAnimationFrame(frame);
+      return;
+    }
     var dt = rawDt;
     if (state.hitstop > 0) {
       state.hitstop -= rawDt;
@@ -2191,6 +2521,7 @@
       return;
     }
     var worldEvents = state.world.update(dt, state.time + state.menuTime, state);
+    if (state.house) state.house.update(dt, state.time + state.menuTime, state);
     if (worldEvents && worldEvents.length && state.phase === 'playing') {
       for (var wei = 0; wei < worldEvents.length; wei++) {
         if (worldEvents[wei] === 'mushroom') SF.Audio.sfx('boing');
@@ -2254,7 +2585,8 @@
       holdingAxe: state.held === 'axe',
       land: state.land,
       dip: state.charging ? 0.9 * state.charge : 0,
-      vy: state.vy
+      vy: state.vy,
+      duangPower: state.duangPower
     };
     state.char.update(dt, charState);
     if (state.cinema) {
@@ -2287,6 +2619,7 @@
     applyOrient();
     camera.aspect = view.w / view.h;
     camera.updateProjectionMatrix();
+    if (state.interior) state.interior.resize(view.w / view.h);
     renderer.setSize(view.w, view.h);
     resetJoy();
   }
@@ -2323,6 +2656,7 @@
     endCharge: endCharge,
     teleport: function (x, z) {
       if (!state.world) return false;
+      if (state.place === 'interior') exitInterior();
       var h = state.world.heightAt(x, z);
       if (h < 0) return false;
       state.pos.x = x; state.pos.z = z;
@@ -2376,6 +2710,10 @@
         preview: state.landing ? { x: state.landing.x, z: state.landing.z, y: state.landing.y, water: state.landing.water } : null,
         freeTasks: Object.assign({}, state.freeTasks),
         freeStarDone: state.freeStarDone,
+        duangPower: !!state.duangPower,
+        place: state.place,
+        blueprintOpen: !!state.blueprintOpen,
+        house: houseInfo().built,
         camActual: Math.round(camera.position.distanceTo(camTarget) * 100) / 100,
         decor: state.world && state.world.decorCounts ? { mushroom: state.world.decorCounts.mushroom, sign: state.world.decorCounts.sign } : null,
         terrain: state.world && state.level ? SF.terrainHeight(state.level, state.pos.x, state.pos.z) : -999,
@@ -2391,11 +2729,13 @@
         horse: state.world.horsePos || null,
         cat: state.world.catPos || null,
         fire: state.world.campfirePos || null,
+        duang: state.world.duangPos || null,
         mushrooms: state.world.mushroomSpots ? state.world.mushroomSpots() : [],
         sign: state.world.signPos || null,
         garden: state.cozy && state.cozy.spots ? state.cozy.spots().garden : [],
         fishing: state.cozy && state.cozy.spots ? state.cozy.spots().fishing : null,
-        base: state.cozy && state.cozy.spots ? state.cozy.spots().base : null
+        base: state.cozy && state.cozy.spots ? state.cozy.spots().base : null,
+        house: state.house && state.house.spots ? state.house.spots() : null
       };
     },
     cozySpots: function () { return state.cozy && state.cozy.spots ? state.cozy.spots() : null; },
@@ -2411,6 +2751,30 @@
     airdropPos: function () { return state.airdrop && state.airdrop.cratePos ? state.airdrop.cratePos() : null; },
     openCollect: function () { openCollect(false); },
     closeCollect: closeCollect,
+    openBlueprint: openBlueprint,
+    closeBlueprint: function () { closeBlueprint(); },
+    buildHouse: tryBuildHouse,
+    houseInfo: houseInfo,
+    houseSpots: function () { return state.house && state.house.spots ? state.house.spots() : null; },
+    enterHouse: function () { return enterInterior(); },
+    exitHouse: function () { exitInterior(); },
+    interiorState: function () { return state.interior && state.interior.getState ? state.interior.getState() : null; },
+    interiorWalkTo: function (id) { return state.interior && state.interior.walkToSpot ? state.interior.walkToSpot(id) : false; },
+    interiorTap: function (x, y) { return state.interior && state.interior.tap ? state.interior.tap({ x: x, y: y }, view.w, view.h) : null; },
+    giveCrop: function (id, n) {
+      var c = Number(n) || 1;
+      if (state.cozy && state.cozy.grant) state.cozy.grant('crop', id, c);
+      syncCozySave();
+      updateCollectUI();
+      return state.cozy && state.cozy.getState ? state.cozy.getState().crops : null;
+    },
+    giveFish: function (id, n) {
+      var c = Number(n) || 1;
+      if (state.cozy && state.cozy.grant) state.cozy.grant('fish', id, c);
+      syncCozySave();
+      updateCollectUI();
+      return state.cozy && state.cozy.getState ? state.cozy.getState().fish : null;
+    },
     terrainHeight: function (x, z) { return state.world ? state.world.heightAt(x, z) : -999; },
     worldToScreen: function (x, y, z) {
       tmpV.set(x, y, z).project(camera);
@@ -2448,7 +2812,8 @@
     charState: function () {
       return {
         holdingAxe: state.held === 'axe',
-        x: state.pos.x, z: state.pos.z, y: state.feetY
+        x: state.pos.x, z: state.pos.z, y: state.feetY,
+        duang: state.char && state.char.duangInfo ? state.char.duangInfo() : null
       };
     },
     rendererInfo: function () { return renderer.info && renderer.info.render ? renderer.info.render : null; }

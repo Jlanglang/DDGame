@@ -66,6 +66,8 @@
     spawn: { x: 0.5, z: 7.4, face: Math.atan2(-7.0, -2.9) },
     camp: { x: -6.5, z: 4.5 },
     axe: { x: 2.2, z: 3.2 },
+    duang: { x: -2.5, z: 6.5 },
+    house: { x: -8.8, z: -1.8 },
     trees: [
       { x: 8.8, z: 3.8 },
       { x: 11.4, z: -1.6 },
@@ -89,6 +91,7 @@
     hints: [
       '点一下地面就走过去；WASD / 方向键也行',
       '按 E 或点提示条：种菜、钓鱼、看海、烤火都能玩',
+      '去营地的路上有颗神奇果，吃了会一直duang一duang',
       '砍树、跳岛、搭秘密基地都行 · 1 2 3 切三档黏度'
     ]
   };
@@ -253,7 +256,7 @@
 
   // 默认存档
   SF.defaultSave = function () {
-    return { muted: false, seenHelp: false, cozy: null };
+    return { muted: false, seenHelp: false, cozy: null, house: null };
   };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = SF;

@@ -14,6 +14,7 @@
   var musicStarted = false;
   var muted = false;
   var lastStep = 0;
+  var lastDuang = 0;
   var chargeOsc = null;
   var chargeGain = null;
   var birdTimer = null;
@@ -167,6 +168,21 @@
     plane: function () {
       tone({ freq: 130, freqEnd: 105, dur: 0.9, gain: 0.05, type: 'sawtooth', filter: 'lowpass' });
       tone({ freq: 118, freqEnd: 96, dur: 0.7, gain: 0.035, type: 'triangle', when: 0.35 });
+    },
+    duang: function () {
+      if (!ctx) return;
+      var t = now();
+      if (t - lastDuang < 0.11) return;
+      lastDuang = t;
+      var p = 0.9 + Math.random() * 0.2;
+      tone({ freq: 185 * p, freqEnd: 380 * p, dur: 0.13, gain: 0.055, type: 'sine' });
+      tone({ freq: 330 * p, freqEnd: 150 * p, dur: 0.17, gain: 0.04, type: 'triangle', when: 0.045 });
+    },
+    magic: function () {
+      [523, 659, 784, 1046, 1318].forEach(function (f, i) {
+        tone({ freq: f, dur: 0.18, gain: 0.06, type: 'triangle', when: i * 0.055 });
+      });
+      noise({ dur: 0.26, gain: 0.03, freq: 3200, freqEnd: 900, filter: 'highpass', when: 0.04 });
     }
   };
 

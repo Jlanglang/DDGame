@@ -478,6 +478,48 @@
     return { ok: true, kind: kind, id: item.id, name: item.name, n: added, total: total };
   };
 
+  // ---------- 图纸造房扣料：cost = { crops: { id: n }, fish: { id: n } } ----------
+  // 同一次扣减里全有才扣（原子）；缺料不扣，返回 missing 文案
+  CozyLogic.pay = function (state, cost) {
+    if (!state || typeof state !== 'object' || !cost) return { ok: false };
+    var crops = (cost.crops && typeof cost.crops === 'object') ? cost.crops : {};
+    var fish = (cost.fish && typeof cost.fish === 'object') ? cost.fish : {};
+    var id, need, item;
+    var missing = [];
+    for (id in crops) {
+      if (!Object.prototype.hasOwnProperty.call(crops, id)) continue;
+      need = crops[id];
+      if (!isNum(need) || need <= 0) continue;
+      if (countOf(state, 'crops', id) < need) {
+        item = cropById(id);
+        missing.push((item ? item.name : id) + '还差 ' + (need - countOf(state, 'crops', id)) + ' 个');
+      }
+    }
+    for (id in fish) {
+      if (!Object.prototype.hasOwnProperty.call(fish, id)) continue;
+      need = fish[id];
+      if (!isNum(need) || need <= 0) continue;
+      if (countOf(state, 'fish', id) < need) {
+        item = fishById(id);
+        missing.push((item ? item.name : id) + '还差 ' + (need - countOf(state, 'fish', id)) + ' 条');
+      }
+    }
+    if (missing.length) return { ok: false, missing: missing };
+    for (id in crops) {
+      if (!Object.prototype.hasOwnProperty.call(crops, id)) continue;
+      need = crops[id];
+      if (!isNum(need) || need <= 0) continue;
+      state.crops[id] = countOf(state, 'crops', id) - need;
+    }
+    for (id in fish) {
+      if (!Object.prototype.hasOwnProperty.call(fish, id)) continue;
+      need = fish[id];
+      if (!isNum(need) || need <= 0) continue;
+      state.fish[id] = countOf(state, 'fish', id) - need;
+    }
+    return { ok: true };
+  };
+
   // ---------- 存档 / 调试 ----------
   CozyLogic.serialize = function (state) {
     var out = {
@@ -1246,6 +1288,7 @@
       collection: function () { return CozyLogic.collection(state); },
       // 空投奖励：只改库存/图鉴，菜地与基地外观不用动（collection/getState/getSave 都现读 state）
       grant: function (kind, id, n) { return CozyLogic.grant(state, kind, id, n); },
+      pay: function (cost) { return CozyLogic.pay(state, cost); },
       getState: getState,
       getSave: function () { return CozyLogic.serialize(state); },
       debugGrow: function () {

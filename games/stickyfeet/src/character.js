@@ -23,6 +23,14 @@
     CHOP_SQUASH: 0.06,      // 挥砍到命中段身体跟一下
     STEP_SQUASH: 0.022,     // 走路每一步轻压
     STEP_DIP: 0.016,        // 走路每一步身体小下沉
+    // 神奇果（duang 果）：吃了之后不管走不走都一直duang（只改视觉，不改步速/跳力）
+    GAIT_HZ: 1.0,           // 一直duang 的频率（每秒上下起伏次数；慢一点才软乎乎）
+    GAIT_HOP: 0.18,         // 整个角色直上直下的弹起高度（角色局部单位×CHAR_SCALE）
+    GAIT_STEP_SQUASH: 0.18, // 身体压扁量（与身体主弹簧叠加；要肉眼可见地压扁）
+    GAIT_STEP_BOOST: 1.6,   // 踩地瞬间压扁/下沉额外放大
+    GAIT_BLEND_HZ: 10,      // 开关混入/淡出速度
+    GAIT_SQUASH_MIN: -0.20,
+    GAIT_SQUASH_MAX: 0.22,
     AIR_VY_GAIN: 0.018,     // 空中按 vy 拉伸/压缩
     AIR_STRETCH_MAX: 0.075,
     AIR_SQUASH_MAX: 0.06,
@@ -367,6 +375,7 @@
       chop: -1,
       holdingAxe: false,
       land: 0,
+      duangPower: false,
       time: 0
     };
     var hipShown = BASE_HIP;
@@ -394,6 +403,10 @@
     var scarfLift = { x: 0, v: 0 };  // 围巾尾巴（Y 位移）
     var ahogeX = { x: 0, v: 0 };     // 呆毛（rotation.x）
     var ahogeZ = { x: 0, v: 0 };     // 呆毛（rotation.z）
+    var gaitPower = 0;               // 神奇果步态混入 0~1
+    var gaitPhase = 0;               // 步态相位（时间驱动，不看是否走路）
+    var gaitSquashNow = 0;           // 当前帧步态压扁量（调试/测试用）
+    var gaitHopNow = 0;              // 当前帧整个角色直上直下的弹起（局部单位；身/脚/绳一起动）
     var duangAll = [duangS, hopS, jellyS, headS, headNod, hatS, hatTilt, packS, packTilt, scarfX, scarfZ, scarfLift, ahogeX, ahogeZ];
     var lastGrounded = true;
     var lastVy = 0;
@@ -408,6 +421,10 @@
       lastLand = 1.35;
       lastChop = -1;
       ignoreLandPulse = false;
+      gaitPower = 0;
+      gaitPhase = 0;
+      gaitSquashNow = 0;
+      gaitHopNow = 0;
     }
 
     function localToWorld(lx, ly, lz, out) {
@@ -594,7 +611,16 @@
       state.swingVar = s.swingVar || 0;
       state.holdingAxe = s.holdingAxe;
       state.land = s.land;
+      state.duangPower = !!s.duangPower;
       state.time += dt;
+
+      // 神奇果步态：吃了之后不管走不走、站不站都一直duang（时间驱动，不靠走路触发）
+      gaitPower = THREE.MathUtils.damp(gaitPower, state.duangPower ? 1 : 0, DUANG.GAIT_BLEND_HZ, dt);
+      gaitPhase = (gaitPhase + dt * DUANG.GAIT_HZ * 6.283185307179586) % 6.283185307179586;
+      var gaitRun = gaitPower;
+      var gs = Math.sin(gaitPhase);
+      // 直上直下：相位 0 在底(压扁) → π 在顶(拉长)；身/脚/绳整体一起垂直起落，不左右画圆也不脱开
+      gaitHopNow = (1 - Math.cos(gaitPhase)) * 0.5 * DUANG.GAIT_HOP * gaitRun;
 
       // 下蹲（蓄力 / 髋高下降）
       var dip = 0;
@@ -746,7 +772,10 @@
       // 这样低帧率（10~20fps）下事件那一帧的压扁/拉长也不会被同一帧的弹簧衰减吃掉。
       springTo(duangS, duangTarget, DUANG.BODY_HZ, DUANG.BODY_DAMP, dt);
       var stepK = 0;
-      if (stepCount > 0 && groundedNow && !landHit) stepK = THREE.MathUtils.clamp(state.speed / 2.2, 0.3, 1);
+      // 神奇果开着时，走路自带的步点弹跳淡出（由「一直duang」接管），避免两套弹跳打架
+      if (stepCount > 0 && groundedNow && !landHit) {
+        stepK = THREE.MathUtils.clamp(state.speed / 2.2, 0.3, 1) * (1 - gaitPower);
+      }
       if (landHit > 0) {
         duangS.x = Math.max(duangS.x, DUANG.LAND_SQUASH * landHit);
         duangS.v = 0;
@@ -755,13 +784,13 @@
         duangS.x = Math.min(duangS.x, -DUANG.TAKEOFF_STRETCH * takeoffHit);
         duangS.v = 0;
       }
-      if (stepK > 0) duangS.x = Math.max(duangS.x, DUANG.STEP_SQUASH * stepK);
+      if (stepK > 0) duangS.x = Math.max(duangS.x, DUANG.STEP_SQUASH * stepK * (1 + gaitPower * DUANG.GAIT_STEP_BOOST));
       if (chopHit) duangS.x = Math.max(duangS.x, DUANG.CHOP_SQUASH);
       duangS.x = THREE.MathUtils.clamp(duangS.x, DUANG.SQUASH_MIN, DUANG.SQUASH_MAX);
 
       // 身体主弹簧 + 肚子/附件各自慢半拍跟随（频率比身体低，所以滞后 + 过冲）
       springTo(hopS, 0, DUANG.HOP_HZ, DUANG.HOP_DAMP, dt);
-      if (stepK > 0) hopS.x = Math.min(hopS.x, -DUANG.STEP_DIP * stepK);
+      if (stepK > 0) hopS.x = Math.min(hopS.x, -DUANG.STEP_DIP * stepK * (1 + gaitPower * DUANG.GAIT_STEP_BOOST));
       springTo(jellyS, duangS.x * DUANG.BODY_JIGGLE, DUANG.BODY_JIGGLE_HZ, DUANG.BODY_DAMP, dt);
       springTo(headS, duangS.x * DUANG.HEAD_FOLLOW, DUANG.FOLLOW_HZ, DUANG.FOLLOW_DAMP, dt);
       springTo(headNod, 0, DUANG.HEAD_NOD_HZ, DUANG.HEAD_NOD_DAMP, dt);
@@ -799,12 +828,15 @@
       headLagX = THREE.MathUtils.damp(headLagX, -lx * 0.02, 6, dt);
       headLagZ = THREE.MathUtils.damp(headLagZ, -lz * 0.035, 6, dt);
 
-      rig.position.set(state.pos.x, state.feetY, state.pos.z);
+      rig.position.set(state.pos.x, state.feetY + gaitHopNow * K, state.pos.z);
       rig.rotation.set(0, state.yaw, 0);
 
       // duang：躯干绕脚底（rig 原点）压扁/拉长 —— 脚（独立 mesh）与软绳 socket 都不动，不悬空不陷地；
       // 手臂/斧子走 armsRoot：只跟随躯干位置和扭转，不跟着缩放，拿斧子世界大小保持不变。
-      var du = duangS.x;
+      // 直上直下的一duang一duang：压扁/拉长 + 整个角色垂直起落（一秒钟一个完整 duang）
+      var gaitSq = Math.cos(gaitPhase) * DUANG.GAIT_STEP_SQUASH * gaitRun;
+      gaitSquashNow = gaitSq;
+      var du = THREE.MathUtils.clamp(duangS.x + gaitSq, DUANG.GAIT_SQUASH_MIN, DUANG.GAIT_SQUASH_MAX);
       var sqx = 1 + du * DUANG.XZ_COMP;
       var sqy = 1 - du;
       var hipY = hipShown + chopDrop;
@@ -821,7 +853,7 @@
       // 头部
       var breath = Math.sin(state.time * 2.1) * 0.006;
       head.position.set(headLagX, 0.38 + breath + headS.x, headLagZ);
-      head.rotation.x = windAmt * (-0.10) + strikeAmt * 0.18 + headNod.x;
+      head.rotation.x = windAmt * (-0.10) + strikeAmt * 0.18 + headNod.x + Math.sin(gaitPhase + 0.6) * 0.06 * gaitRun;
       bodyLean = THREE.MathUtils.damp(bodyLean, THREE.MathUtils.clamp(state.speed * 0.03 + dip * 0.22, 0, 0.3), 8, dt);
       bob.rotation.x = bodyLean + chopLean;
       bob.position.y = hopS.x;
@@ -830,7 +862,7 @@
       hatRig.rotation.x = hatTilt.x;
       packRig.position.set(0, packS.x, 0);
       packRig.rotation.x = packTilt.x;
-      ahogeRig.rotation.x = ahogeX.x + Math.sin(state.time * 1.9) * 0.02;
+      ahogeRig.rotation.x = ahogeX.x + Math.sin(state.time * 1.9) * 0.02 + Math.sin(gaitPhase + 0.5) * 0.10 * gaitRun;
       ahogeRig.rotation.z = ahogeZ.x + Math.sin(state.time * 2.4 + 0.4) * 0.025;
       armL.position.set(-0.27, 0.08, 0.02);
       armR.position.set(0.27, 0.08, 0.02);
@@ -871,9 +903,10 @@
           );
         }
         updateRope(foot.rope, curvePts, stretch01);
+        foot.rope.position.y = gaitHopNow * K;
         foot.pop = Math.max(0, foot.pop - dt * 6);
-        var pop = foot.pop * 0.16;
-        foot.mesh.position.set(foot.pos.x, foot.pos.y, foot.pos.z);
+        var pop = foot.pop * 0.16 * (1 + gaitPower * 0.8);
+        foot.mesh.position.set(foot.pos.x, foot.pos.y + gaitHopNow * K, foot.pos.z);
         foot.mesh.rotation.set(0, foot.yaw, 0);
         foot.mesh.scale.set(K * (1 + pop), K * (1 - pop * 0.25), K * (1 + pop * 0.3));
         // 黏度光环
@@ -882,7 +915,7 @@
         if (showRing) {
           var fhR = heightAt(foot.pos.x, foot.pos.z);
           foot.ring.position.set(foot.pos.x, (fhR >= 0 ? fhR : foot.pos.y - FOOT_Y) + 0.025, foot.pos.z);
-          var pulse = 0.55 + 0.2 * Math.sin(state.time * 4 + foot.side);
+          var pulse = 0.55 + 0.2 * Math.sin(state.time * 4 + foot.side) + gaitPower * 0.22 * Math.abs(gs);
           foot.ring.material.opacity = state.preset.id === 'quick' ? 0.28 : pulse;
         }
       });
@@ -899,8 +932,8 @@
       });
       if (state.holdingAxe) {
         armR.rotation.z = 0.42 + windAmt * (style === 1 ? 0.46 : 0.16) - strikeAmt * (style === 1 ? 0.02 : 0.08);
-        armR.rotation.x = armX + swingR * 0.3 - lift;
-        armL.rotation.x = armL.userData.restX + swingL - lift + windAmt * (-0.62) + strikeAmt * 1.35;
+        armR.rotation.x = armX + swingR * 0.3 - lift - Math.abs(gs) * 0.10 * gaitRun;
+        armL.rotation.x = armL.userData.restX + swingL - lift + windAmt * (-0.62) + strikeAmt * 1.35 - Math.abs(gs) * 0.16 * gaitRun;
         armL.rotation.z = armL.userData.side * 0.18 - windAmt * 0.26 + strikeAmt * 0.12;
       } else if (state.charging) {
         [armL, armR].forEach(function (arm) {
@@ -910,8 +943,8 @@
       } else {
         armL.rotation.z = armL.userData.side * 0.18;
         armR.rotation.z = armR.userData.side * 0.18;
-        armL.rotation.x = armL.userData.restX + swingL - lift;
-        armR.rotation.x = armR.userData.restX + swingR - lift;
+        armL.rotation.x = armL.userData.restX + swingL - lift - Math.abs(gs) * 0.16 * gaitRun;
+        armR.rotation.x = armR.userData.restX + swingR - lift - Math.abs(gs) * 0.16 * gaitRun;
       }
 
       // 挥砍拖尾
@@ -923,7 +956,8 @@
       }
       // 围巾随风飘 + duang 滞后（在原有摆动上叠自己的 spring）
       scarfTail.position.y = 0.16 + scarfLift.x;
-      scarfTail.rotation.x = 0.25 + Math.sin(state.time * 2.6) * 0.08 + Math.min(0.25, state.speed * 0.02) + scarfX.x;
+      scarfTail.rotation.x = 0.25 + Math.sin(state.time * 2.6) * 0.08 + Math.min(0.25, state.speed * 0.02) + scarfX.x +
+        gaitRun * Math.sin(gaitPhase + 0.7) * 0.14;
       scarfTail.rotation.z = -0.2 + Math.sin(state.time * 3.3 + 0.6) * 0.07 + scarfZ.x;
 
       // 蓄力环
@@ -962,6 +996,7 @@
       detachAxe: detachAxe,
       onFootLand: function (fn) { callbacks.footLand = fn; },
       stretch: function () { return stretch; },
+      duangInfo: function () { return { power: gaitPower, phase: gaitPhase, squash: gaitSquashNow, hop: gaitHopNow }; },
       state: state
     };
   };

@@ -79,6 +79,7 @@ function spotIssue(x, z, hf, logic, free, garden) {
   if (Math.hypot(x - free.camp.x, z - free.camp.z) < logic.AVOID_CAMP - 1e-9) return 'camp';
   if (Math.hypot(x - free.spawn.x, z - free.spawn.z) < logic.AVOID_SPAWN - 1e-9) return 'spawn';
   if (Math.hypot(x - free.axe.x, z - free.axe.z) < logic.AVOID_AXE - 1e-9) return 'axe';
+  if (free.house && Math.hypot(x - free.house.x, z - free.house.z) < logic.AVOID_HOUSE - 1e-9) return 'house';
   for (let i = 0; i < free.trees.length; i++) {
     if (Math.hypot(x - free.trees[i].x, z - free.trees[i].z) < logic.AVOID_TREE - 1e-9) return 'tree#' + i;
   }
@@ -276,7 +277,7 @@ let cpA = null;
   dropA = findEvent(e36, 'drop');
   check('3.6s 跨过 DROP_AT：推 drop 事件', typesOf(e36) === 'drop' && !!dropA);
   check('drop 事件字段 = type,x,z', !!dropA && keysOf(dropA) === 'type,x,z');
-  check('rng=0.5 落点 (-7.75, 0)', !!dropA && near(dropA.x, -7.75) && near(dropA.z, 0),
+  check('rng=0.5 落点合法（避开营地 / 房子等）', !!dropA && spotIssue(dropA.x, dropA.z) === null,
     dropA ? dropA.x.toFixed(3) + ',' + dropA.z.toFixed(6) : 'null');
   check('drop 事件坐标与 state.crate 一致',
     !!dropA && !!sA.crate && sA.crate.x === dropA.x && sA.crate.z === dropA.z);
@@ -327,7 +328,7 @@ let cpA = null;
     typesOf(eB0) === 'plane-start' && typesOf(eB1) === 'drop,crate-landed' && sB.phase === 'landed');
   check('同一趟的 drop / crate-landed 坐标一致',
     !!dropB && !!landB && dropB.x === landB.x && dropB.z === landB.z);
-  check('大 dt 落点与逐步推进一致 (-7.75,0)', !!dropB && near(dropB.x, -7.75) && near(dropB.z, 0));
+  check('大 dt 落点与逐步推进一致', !!dropB && !!dropA && near(dropB.x, dropA.x) && near(dropB.z, dropA.z));
   check('大 dt 落点合法', !!dropB && spotIssue(dropB.x, dropB.z) === null, spotIssue(dropB.x, dropB.z) || 'ok');
 
   const sC = L.create(rngConst(0.5));
@@ -454,13 +455,13 @@ console.log('\n== 6. 落点兜底：40 次都踩禁区 → 扫描合法点；ctx
   const dropNoCtx = findEvent(eNoCtx, 'drop');
   check('update 不传 ctx：退回 SF.FREE / SF.terrainHeight，落点仍合法',
     !!dropNoCtx && spotIssue(dropNoCtx.x, dropNoCtx.z) === null &&
-    near(dropNoCtx.x, -7.75) && near(dropNoCtx.z, 0),
+    near(dropNoCtx.x, dropA.x) && near(dropNoCtx.z, dropA.z),
     dropNoCtx ? dropNoCtx.x.toFixed(2) + ',' + dropNoCtx.z.toFixed(2) : 'no-drop');
   const sLvl = L.create(rngConst(0.5));
   const eLvl = L.update(sLvl, 300, { level: FREE });
   const dropLvl = findEvent(eLvl, 'drop');
   check('只传 ctx.level：SF.terrainHeight(level) 生效，落点合法',
-    !!dropLvl && spotIssue(dropLvl.x, dropLvl.z) === null && near(dropLvl.x, -7.75),
+    !!dropLvl && spotIssue(dropLvl.x, dropLvl.z) === null && near(dropLvl.x, dropA.x),
     dropLvl ? dropLvl.x.toFixed(2) + ',' + dropLvl.z.toFixed(2) : 'no-drop');
 }
 

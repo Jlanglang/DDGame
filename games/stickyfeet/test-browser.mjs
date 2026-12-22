@@ -1,4 +1,7 @@
-// test-browser.mjs — 黏脚小岛：无头浏览器实测（三关通关、跳沟、落水、移动、手机布局）
+// test-browser.mjs — 黏脚小岛：无头浏览器实测
+// 覆盖：自由岛单模式（无三关）基础移动/黏度/蓄力/砍树/落水、P1 互动（看海/木马/猫/烤火/6 件事/6 星）、
+//       P2 小菜园/钓鱼/秘密基地/图鉴/持久化、P3 空投（小飞机→投箱→伞降→开箱奖励）、
+//       手机竖屏/横屏/强制横竖屏布局与触摸摇杆。
 // 跑：node games/stickyfeet/test-browser.mjs
 // 需要 playwright-core（不随仓库分发；可用 PLAYWRIGHT_CORE 环境变量指定路径）
 import path from 'node:path';
@@ -47,49 +50,131 @@ const browser = await chromium.launch({
   headless: true,
   args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--autoplay-policy=no-user-gesture-required']
 });
-const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
-const errors = [];
-page.on('pageerror', (e) => errors.push('PAGEERROR: ' + e.message + ' | ' + (e.stack || '').split('\n').slice(0, 3).join(' / ')));
-page.on('console', (m) => {
-  if (m.type() !== 'error') return;
-  const t = m.text();
-  if (/GL Driver Message|GPU stall/.test(t)) return;
-  errors.push('CONSOLE: ' + t);
-});
-const url = pathToFileURL(path.join(root, 'index.html')).href;
-await page.goto(url);
-await page.waitForFunction(() => !!window.__sticky && window.__sticky.getState().phase === 'menu', null, { timeout: 15000 });
-const api = (fn, ...args) => page.evaluate(({ fn, args }) => {
-  const A = window.__sticky;
-  return A[fn](...args);
-}, { fn, args });
-const getState = () => api('getState');
-async function waitFor(fn, timeout, label) {
-  const t0 = Date.now();
-  while (Date.now() - t0 < timeout) {
-    if (await fn()) return true;
-    await sleep(80);
+// 出错也要关掉浏览器，别留下孤儿 headless Chrome 吃 CPU
+async function fatal(err) {
+  console.error('\n测试异常中断: ' + (err && err.stack ? err.stack : err));
+  try { await browser.close(); } catch (e) { /* ignore */ }
+  process.exit(1);
+}
+process.on('uncaughtException', fatal);
+process.on('unhandledRejection', fatal);
+
+// ---- 通用小工具 ----
+function sumVals(o) {
+  return Object.values(o || {}).reduce((a, b) => a + (Number(b) || 0), 0);
+}
+function rectsOf(page, ids) {
+  return page.evaluate((ids) => {
+    const out = {};
+    ids.forEach((id) => {
+      const el = document.getElementById(id);
+      if (!el) { out[id] = null; return; }
+      const r = el.getBoundingClientRect();
+      out[id] = { x: r.x, y: r.y, r: r.right, b: r.bottom, w: r.width, h: r.height, display: getComputedStyle(el).display };
+    });
+    return out;
+  }, ids);
+}
+function overlapPairs(rects) {
+  const ids = Object.keys(rects).filter((id) => rects[id] && rects[id].display !== 'none');
+  const pairs = [];
+  for (let i = 0; i < ids.length; i++) {
+    for (let j = i + 1; j < ids.length; j++) {
+      const a = rects[ids[i]], b = rects[ids[j]];
+      if (!(a.r <= b.x || b.r <= a.x || a.b <= b.y || b.b <= a.y)) pairs.push(ids[i] + '×' + ids[j]);
+    }
   }
-  console.log('    timeout waiting: ' + (label || fn.toString().slice(0, 80)));
-  return false;
+  return pairs;
+}
+function smallButtons(page, selector) {
+  return page.evaluate((selector) => {
+    const small = [];
+    document.querySelectorAll(selector).forEach((b) => {
+      const r = b.getBoundingClientRect();
+      if (r.width < 44 || r.height < 44) small.push((b.id || b.tagName) + ':' + Math.round(r.width) + 'x' + Math.round(r.height));
+    });
+    return small;
+  }, selector);
+}
+// 给某个页面绑定 __sticky 快捷调用 + waitFor（每次轮询 80ms）
+function bindPage(pg) {
+  const call = (fn, ...args) => pg.evaluate(({ fn, args }) => {
+    const A = window.__sticky;
+    return A[fn](...args);
+  }, { fn, args });
+  const state = () => call('getState');
+  async function waitFor(fn, timeout, label) {
+    const t0 = Date.now();
+    while (Date.now() - t0 < timeout) {
+      if (await fn()) return true;
+      await sleep(80);
+    }
+    console.log('    timeout waiting: ' + (label || fn.toString().slice(0, 80)));
+    return false;
+  }
+  return { call, state, waitFor };
+}
+function watchErrors(pg, bag, tag) {
+  pg.on('pageerror', (e) => bag.push(tag + 'PAGEERROR: ' + e.message + ' | ' + (e.stack || '').split('\n').slice(0, 2).join(' / ')));
+  pg.on('console', (m) => {
+    if (m.type() !== 'error') return;
+    const t = m.text();
+    if (/GL Driver Message|GPU stall/.test(t)) return;
+    bag.push(tag + 'CONSOLE: ' + t);
+  });
 }
 
-console.log('\n== 1. 开始界面 ==');
+// ?lowcpu=1：无头软件渲染省 CPU（game.js 里关抗锯齿/阴影、pixelRatio=1、每 4 帧才 render，逻辑仍每帧跑）
+const url = pathToFileURL(path.join(root, 'index.html')).href + '?lowcpu=1';
+
+// ============================================================
+// 桌面端：1280×800
+// ============================================================
+const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+const errors = [];
+watchErrors(page, errors, '');
+await page.goto(url);
+await page.waitForFunction(() => !!window.__sticky && window.__sticky.getState().phase === 'menu', null, { timeout: 15000 });
+const { call: api, state: getState, waitFor } = bindPage(page);
+
+console.log('\n== 1. 开始界面（自由岛单模式）==');
 check('标题界面可见', await page.locator('#overlayStart').isVisible());
-check('选关有 3 张卡', (await page.locator('.level-card').count()) === 3);
-check('初始只有第 1 关解锁', (await page.locator('.level-card').nth(0).isEnabled()) && !(await page.locator('.level-card').nth(1).isEnabled()));
+const startDom = await page.evaluate(() => ({
+  buttons: Array.from(document.querySelectorAll('#overlayStart button')).map((b) => b.id),
+  startFree: !!document.getElementById('startFreeBtn') && document.getElementById('startFreeBtn').offsetParent !== null,
+  freeRoam: !!document.getElementById('freeRoamBtn'),
+  levelCards: document.querySelectorAll('.level-card').length,
+  levelList: !!document.getElementById('levelList'),
+  questCard: !!document.getElementById('questCard'),
+  timer: !!document.getElementById('timer'),
+  overlayWin: !!document.getElementById('overlayWin')
+}));
+check('开始界面只有一个主按钮 #startFreeBtn', startDom.buttons.length === 1 && startDom.buttons[0] === 'startFreeBtn' && startDom.startFree, JSON.stringify(startDom.buttons));
+check('没有三关 / 旧自由岛入口 DOM（#freeRoamBtn / .level-card / #levelList）', !startDom.freeRoam && startDom.levelCards === 0 && !startDom.levelList, JSON.stringify(startDom));
+check('没有旧关卡 HUD / 结算 DOM（#questCard / #timer / #overlayWin）', !startDom.questCard && !startDom.timer && !startDom.overlayWin);
 check('桌面不显示横竖屏切换按钮', await page.evaluate(() => getComputedStyle(document.getElementById('orientBtn')).display === 'none'));
+const scriptSrcs = await page.evaluate(() => Array.from(document.scripts).map((s) => s.getAttribute('src') || ''));
+check('脚本版本 ?v=14，且含 src/cozy.js?v=14 与 src/airdrop.js?v=14',
+  scriptSrcs.some((s) => /src\/cozy\.js\?v=14$/.test(s)) &&
+  scriptSrcs.some((s) => /src\/airdrop\.js\?v=14$/.test(s)) &&
+  scriptSrcs.filter((s) => /\?v=14$/.test(s)).length >= 7,
+  scriptSrcs.filter(Boolean).join(' '));
 
-// 从界面点第 1 关
-await page.locator('.level-card').nth(0).click();
-await waitFor(async () => (await getState()).phase === 'playing', 5000, '进入第 1 关');
+await page.locator('#startFreeBtn').click();
+await waitFor(async () => (await getState()).phase === 'playing', 5000, '点击进入自由岛');
 let s = await getState();
-check('点卡片进入第 1 关', s.level === 1 && s.phase === 'playing');
-check('HUD 可见', await page.locator('#hud').isVisible());
+check('点 #startFreeBtn 进入自由岛', s.phase === 'playing' && s.level === 'free' && s.free === true, JSON.stringify({ phase: s.phase, level: s.level, free: s.free }));
+check('开始界面收起、HUD 可见', !(await page.locator('#overlayStart').isVisible()) && await page.locator('#hud').isVisible());
+check('小岛小事卡片可见且 6 个 .fc-item', await page.locator('#freeCard').isVisible() && (await page.locator('#freeCard .fc-item').count()) === 6, 'items=' + (await page.locator('#freeCard .fc-item').count()));
+check('进入后无 questCard / timer / overlayWin', await page.evaluate(() => !document.getElementById('questCard') && !document.getElementById('timer') && !document.getElementById('overlayWin')));
+const air0 = (await getState()).airdrop;
+check('进入自由岛后空投初始为 idle（timer>0 / crate=null / plane=null）',
+  !!air0 && air0.phase === 'idle' && air0.timer > 0 && air0.crate === null && air0.plane === null,
+  air0 ? JSON.stringify(air0) : 'null');
 
-console.log('\n== 2. 第 1 关：移动 / 点地 / 黏度锁 / 完整通关 ==');
-// 键盘走
-let p0 = (await getState()).pos;
+console.log('\n== 2. 自由岛基础：移动 / 点地 / 黏度三档 / 蓄力跳高台 / 斧子 / 砍树 / 落水回岸 ==');
+// WASD 走
+const p0 = (await getState()).pos;
 await page.keyboard.down('KeyW');
 const walked = await waitFor(async () => {
   const q = await getState();
@@ -97,7 +182,7 @@ const walked = await waitFor(async () => {
 }, 4000, 'WASD 移动');
 await page.keyboard.up('KeyW');
 await sleep(150);
-let p1 = (await getState()).pos;
+const p1 = (await getState()).pos;
 check('WASD 能移动', walked && Math.hypot(p1.x - p0.x, p1.z - p0.z) > 0.5, '移动 ' + Math.hypot(p1.x - p0.x, p1.z - p0.z).toFixed(2) + 'm');
 
 // 点地走
@@ -110,275 +195,21 @@ const reached = await waitFor(async () => {
 }, 8000, '点地走到目标');
 check('点地面能走过去', reached, '到 (' + (await getState()).pos.x.toFixed(1) + ', ' + (await getState()).pos.z.toFixed(1) + ')');
 
-// 锁档
-await api('setPreset', 1);
-check('第 1 关锁住黏脚档', (await getState()).preset === 0);
+// 三档黏度始终开放（没有锁）
+check('初始黏度档为轻快', (await getState()).preset === 0);
 await page.locator('#preset1').click();
-check('点锁住的档位也不生效', (await getState()).preset === 0);
-
-// 自动通关第 1 关
-const L1 = await page.evaluate(() => window.SF.LEVELS[0]);
-await api('teleport', L1.axe.x + 0.5, L1.axe.z);
-await api('pressAct');
-await waitFor(async () => (await getState()).held === 'axe', 3000, '拿起斧子');
-check('拿斧子', (await getState()).held === 'axe');
-await api('pressDrop');
-await waitFor(async () => (await getState()).held === null, 2000, '丢下斧子');
-check('丢斧子', (await getState()).held === null);
-await api('pressAct');
-await waitFor(async () => (await getState()).held === 'axe', 3000, '重新拿起斧子');
-check('丢下后能再捡起来', (await getState()).held === 'axe');
-
-async function chopTree(lv, tree, targetWood) {
-  // 站在树旁边能站的位置
-  const spots = [[0.7, 0], [-0.7, 0], [0, 0.7], [0, -0.7]];
-  let ok = false;
-  for (const sp of spots) {
-    ok = await api('teleport', tree.x + sp[0], tree.z + sp[1]);
-    if (ok) break;
-  }
-  if (!ok) return false;
-  await api('pressAct');
-  let lastPress = Date.now();
-  const t0 = Date.now();
-  while (Date.now() - t0 < 9000) {
-    const st = await getState();
-    if (st.wood >= targetWood) return true;
-    // 自由挥砍：连按接力下一刀（0.44s 一刀），掉落的木头走近自动捡
-    if (st.grounded && Date.now() - lastPress > 320) {
-      await api('pressAct');
-      lastPress = Date.now();
-    }
-    await sleep(80);
-  }
-  return (await getState()).wood >= targetWood;
-}
-
-// 先顺手拿一颗地上的海星
-await api('teleport', L1.stars[0].x, L1.stars[0].z);
-await sleep(350);
-check('走到海星能收集', (await getState()).stars >= 1, 'stars=' + (await getState()).stars);
-
-let woodGot = 0;
-for (const t of L1.trees) {
-  if ((await getState()).wood >= L1.need) break;
-  const target = (await getState()).wood + 2;
-  const ok = await chopTree(L1, t, target);
-  woodGot = (await getState()).wood;
-  console.log('    砍树 ' + t.x + ',' + t.z + ' → 木头 ' + woodGot + ' ' + (ok ? 'OK' : '未到'));
-  if (!ok) break;
-}
-check('砍树 + 自动捡木头够 4 根', (await getState()).wood >= L1.need, 'wood=' + (await getState()).wood);
-await api('teleport', L1.camp.x + 1.0, L1.camp.z);
-await api('pressBuild');
-const won1 = await waitFor(async () => (await getState()).phase === 'won', 9000, '第 1 关结算');
-check('第 1 关建成并结算', won1);
-check('结算面板可见', await page.locator('#overlayWin').isVisible());
-let save1 = await api('getSave');
-check('解锁第 2 关并存档', save1.unlocked === 2 && !!save1.best[1], JSON.stringify(save1.best[1]));
-
-console.log('\n== 3. 第 2 关：黏脚跳沟 / 落水复活 / 通关 ==');
-await api('startLevel', 2);
-await sleep(300);
-check('第 2 关开始，解锁轻快+黏脚', (await getState()).level === 2);
-await api('setPreset', 1);
-const stickyOk = (await getState()).preset === 1;
-await api('setPreset', 2);
-check('第 2 关黏脚可用、超黏仍锁定', stickyOk && (await getState()).preset === 1);
-
-// 用真实蓄力跳过 1.75m 水沟
-const L2 = await page.evaluate(() => window.SF.LEVELS[1]);
-const tk2 = await page.evaluate(() => window.SF.edgeTakeoff(window.SF.LEVELS[1], 0, 1));
-await api('teleport', tk2.x, tk2.z);
-await api('setYaw', tk2.yaw);
-await api('setPreset', 1);
-await api('startCharge');
-await waitFor(async () => (await getState()).charge >= 0.98, 6000, '蓄满力');
-await api('endCharge');
-check('起跳后离地', !(await getState()).grounded || (await getState()).pos.x > tk2.x);
-let landed2 = await waitFor(async () => {
-  const st = await getState();
-  return st.grounded && st.dying === 0 && st.pos.x > tk2.x + 0.3;
-}, 6000, '黏脚满蓄力跳到对岸');
-let st2 = await getState();
-check('黏脚满蓄力跳到对岸岛', landed2 && st2.terrain === 0 && st2.pos.x > tk2.x + 1.2, 'x=' + st2.pos.x.toFixed(2) + ' terrain=' + st2.terrain);
-
-// 轻快满蓄力跳沟应落水并回岸（只扣 2 秒）
-await api('teleport', tk2.x, tk2.z);
-await api('setYaw', tk2.yaw);
-await api('setPreset', 0);
-const tBefore = (await getState()).time;
-await api('startCharge');
-await waitFor(async () => (await getState()).charge >= 0.98, 6000, '蓄满力');
-await api('endCharge');
-const splashed = await waitFor(async () => {
-  const st = await getState();
-  return st.dying > 0 || (st.grounded && st.pos.x <= tk2.x + 0.05 && st.time > tBefore + 1.5);
-}, 6000, '轻快跳沟落水');
-const respawned = await waitFor(async () => {
-  const st = await getState();
-  return st.grounded && st.dying === 0 && st.pos.x <= tk2.x + 0.05 && st.terrain === 0;
-}, 6000, '落水后回岸');
-let stAfterSplash = await getState();
-check('轻快跳沟落水并回岸', splashed && respawned && stAfterSplash.time >= tBefore + 2, '落水回岸, 计时+' + (stAfterSplash.time - tBefore).toFixed(1) + 's');
-
-// 通关第 2 关
-await api('teleport', L2.axe.x + 0.5, L2.axe.z);
-await api('pressAct');
-await waitFor(async () => (await getState()).held === 'axe', 3000, '拿斧子');
-for (const t of L2.trees) {
-  if ((await getState()).wood >= L2.need) break;
-  const target = (await getState()).wood + 2;
-  await chopTree(L2, t, target);
-  console.log('    砍树 ' + t.x + ',' + t.z + ' → 木头 ' + (await getState()).wood);
-}
-check('第 2 关木头够 6 根', (await getState()).wood >= L2.need, 'wood=' + (await getState()).wood);
-await api('teleport', L2.camp.x + 1.0, L2.camp.z);
-await api('pressBuild');
-const won2 = await waitFor(async () => (await getState()).phase === 'won', 9000, '第 2 关结算');
-check('第 2 关建成并结算', won2 && await page.locator('#overlayWin').isVisible());
-let save2 = await api('getSave');
-check('解锁第 3 关', save2.unlocked === 3 && !!save2.best[2]);
-
-console.log('\n== 4. 第 3 关：黏脚上高台 / 超黏跳远岛 / 灯塔通关 ==');
-await api('startLevel', 3);
-await sleep(300);
-await api('setPreset', 2);
-check('第 3 关三档全开', (await getState()).preset === 2);
-const L3 = await page.evaluate(() => window.SF.LEVELS[2]);
-// 高台：站主岛边缘外侧，朝向高台
-const P = L3.terrain[1], M = L3.terrain[0];
-const dirx = M.x - P.x, dirz = M.z - P.z;
-const dl = Math.hypot(dirx, dirz);
-const ux = dirx / dl, uz = dirz / dl;
-const ptx = P.x + ux * (P.r + 0.03), ptz = P.z + uz * (P.r + 0.03);
-const pyaw = Math.atan2(-ux, -uz);
-await api('teleport', ptx, ptz);
-await api('setYaw', pyaw);
-await api('setPreset', 1);
-await api('startCharge');
-await waitFor(async () => (await getState()).charge >= 0.98, 6000, '蓄满力');
-await api('endCharge');
-const onPlateau = await waitFor(async () => {
-  const st = await getState();
-  return st.grounded && st.floorY === 1.5;
-}, 6000, '黏脚跳上高台');
-check('黏脚满蓄力跳上高台 (y=1.5)', onPlateau, JSON.stringify((await getState()).floorY));
-
-// 远岛：主岛边缘朝远岛
-const tk3 = await page.evaluate(() => window.SF.edgeTakeoff(window.SF.LEVELS[2], 0, 2));
-await api('teleport', tk3.x, tk3.z);
-await api('setYaw', tk3.yaw);
-await api('setPreset', 2);
-await api('startCharge');
-await waitFor(async () => (await getState()).charge >= 0.98, 6000, '蓄满力');
-await api('endCharge');
-const onFar = await waitFor(async () => {
-  const st = await getState();
-  return st.grounded && st.dying === 0 && st.terrain === 0 && st.pos.x > tk3.x + 1.5;
-}, 6000, '超黏满蓄力跳远岛');
-check('超黏满蓄力跳到远岛', onFar, 'pos=' + JSON.stringify((await getState()).pos));
-
-// 通关第 3 关
-await api('teleport', L3.axe.x + 0.5, L3.axe.z);
-await api('pressAct');
-await waitFor(async () => (await getState()).held === 'axe', 3000, '拿斧子');
-for (const t of L3.trees) {
-  if ((await getState()).wood >= L3.need) break;
-  const target = (await getState()).wood + 2;
-  const ok = await chopTree(L3, t, target);
-  console.log('    砍树 ' + t.x + ',' + t.z + ' → 木头 ' + (await getState()).wood + (ok ? '' : ' (没够)'));
-  if (!ok) {
-    // 可能站的位置被水挡，换角度再试
-    for (const sp of [[0, 1.2], [0, -1.2], [1.2, 0], [-1.2, 0]]) {
-      if (await api('teleport', t.x + sp[0], t.z + sp[1])) {
-        for (let pi = 0; pi < 4; pi++) {
-          await api('pressAct');
-          await sleep(320);
-        }
-        await sleep(500);
-        if ((await getState()).wood >= target) break;
-      }
-    }
-  }
-}
-check('第 3 关木头够 8 根', (await getState()).wood >= L3.need, 'wood=' + (await getState()).wood);
-await api('teleport', L3.camp.x + 1.0, L3.camp.z);
-await api('pressBuild');
-const won3 = await waitFor(async () => (await getState()).phase === 'won', 10000, '第 3 关结算');
-check('第 3 关灯塔建成并结算', won3 && await page.locator('#overlayWin').isVisible());
-check('结算标题是灯塔', (await page.locator('#winTitle').textContent()).includes('灯塔'));
-let save3 = await api('getSave');
-check('三关成绩都在存档里', !!save3.best[1] && !!save3.best[2] && !!save3.best[3]);
-await page.screenshot({ path: path.join(root, '..', '..', 'tmp', 'sticky-win.png') });
-
-console.log('\n== 5. 返回选关 + 刷新后存档仍在 ==');
-await page.locator('#winMenu').click();
-await waitFor(async () => (await getState()).phase === 'menu', 4000, '返回选关');
-check('返回选关后三关卡片都可点', await page.locator('.level-card').nth(2).isEnabled());
-await page.reload();
-await page.waitForFunction(() => !!window.__sticky && window.__sticky.getState().phase === 'menu', null, { timeout: 15000 });
-const saveReload = await api('getSave');
-check('刷新页面后存档还在', saveReload.unlocked === 3 && !!saveReload.best[3]);
-await page.screenshot({ path: path.join(root, '..', '..', 'tmp', 'sticky-title-final.png') });
-
-console.log('\n== 5b. 自由岛：随便逛逛 / 看海 / 摇木马 ==');
-await page.locator('#freeRoamBtn').click();
-await waitFor(async () => (await getState()).phase === 'playing' && (await getState()).free, 5000, '进入自由岛');
-let fst = await getState();
-check('自由岛进入且隐藏任务卡', fst.free && !(await page.locator('#questCard').isVisible()));
+const p1ok = await waitFor(async () => (await getState()).preset === 1, 2000, '点 #preset1 切黏脚');
 await page.locator('#preset2').click();
-check('自由岛三档黏度全开', (await getState()).preset === 2);
-// 自由挥砍：原地挥、空挥也行；贴近树自动转身劈中
-const freeLv = await page.evaluate(() => window.SF.FREE);
-await api('teleport', freeLv.axe.x + 0.5, freeLv.axe.z);
-await api('pressAct');
-const gotAxe = await waitFor(async () => (await getState()).held === 'axe', 5000, '自由岛拿斧子');
-check('自由岛能拿斧子', gotAxe);
-await waitFor(async () => (await getState()).grounded && (await getState()).swinging === false, 3000, '等站稳');
-const airRes = await page.evaluate(() => { window.__sticky.pressAct(); return window.__sticky.getState(); });
-check('原地自由挥砍（不走路、空挥也挥）', airRes.job === null && airRes.swinging === true);
-await waitFor(async () => (await getState()).swinging === false, 3000, '等这一刀收势');
-const freeTree = freeLv.trees[1];
-await api('teleport', freeTree.x - 0.65, freeTree.z);
-await api('setYaw', 0);
-await sleep(120);
-await api('pressAct');
-const freeChopped = await waitFor(async () => (await getState()).wood >= 1, 6000, '自由挥砍劈中近处的树');
-check('自由挥砍劈中近处的树（自动转身）', freeChopped);
-const spots = await page.evaluate(() => window.__sticky.freeSpots());
-await api('teleport', spots.pier.x - spots.pier.dirx * 3, spots.pier.z - spots.pier.dirz * 3);
-const pierNear = await waitFor(async () => (await getState()).interact === 'pier', 4000, '栈桥边看海互动');
-check('栈桥边出现看海互动', pierNear, 'interact=' + (await getState()).interact);
-await api('interact');
-const cinemaOn = await waitFor(async () => (await getState()).cinema === true, 4000, '看海镜头');
-check('看海镜头进入', cinemaOn);
-const cinemaHudHidden = await waitFor(() => page.evaluate(() =>
-  document.body.classList.contains('cinema-mode') &&
-  getComputedStyle(document.getElementById('actions')).opacity === '0' &&
-  getComputedStyle(document.getElementById('stickyBar')).opacity === '0' &&
-  getComputedStyle(document.getElementById('freeCard')).opacity === '0'), 2500, '看海收起操作 HUD');
-check('看海时收起操作 HUD', cinemaHudHidden);
-await page.locator('#hintBar').click();
-const cinemaOff = await waitFor(async () => (await getState()).cinema === false, 4000, '起身');
-check('点提示条起身回到自由漫游', cinemaOff);
-await api('teleport', spots.horse.x + 0.9, spots.horse.z);
-const horseNear = await waitFor(async () => (await getState()).interact === 'horse', 4000, '木马互动');
-fst = await getState();
-check('木马边出现摇木马互动', horseNear, 'interact=' + fst.interact);
-await api('interact');
-await sleep(400);
-check('摇木马后仍正常游玩', (await getState()).phase === 'playing');
-await api('backToMenu');
-await sleep(300);
-check('自由岛返回选关界面', await page.locator('#overlayStart').isVisible());
+const p2ok = await waitFor(async () => (await getState()).preset === 2, 2000, '点 #preset2 切超黏');
+const presetDom = await page.evaluate(() => ({
+  locked: document.querySelectorAll('.preset.locked, .preset[disabled]').length,
+  on: Array.from(document.querySelectorAll('.preset')).map((b) => b.classList.contains('on')),
+  cls: document.getElementById('preset2').className
+}));
+check('三档黏度始终开放：#preset1 / #preset2 点了就切', p1ok && p2ok, 'preset=' + (await getState()).preset);
+check('黏度按钮无锁定态（无 .locked / disabled）', presetDom.locked === 0 && presetDom.on[2] === true && !presetDom.cls.includes('locked'), JSON.stringify(presetDom));
 
-console.log('\n== 5c. 自由岛 P1：小岛小事 / 星星 / 落点 / 镜头 ==');
-await api('startLevel', 'free');
-await waitFor(async () => (await getState()).phase === 'playing' && (await getState()).free, 5000, '重进自由岛');
-const p1s = await getState();
-check('自由岛显示小岛小事清单', await page.locator('#freeCard').isVisible() && p1s.freeTasks && Object.keys(p1s.freeTasks).length === 6, JSON.stringify(p1s.freeTasks));
-// 蓄力跳落点预览 + 跳岛
+// 蓄力落点预览 + 黏脚满蓄力跳上高台（同时是「跳岛」）
 await api('setPreset', 1);
 await api('teleport', 7.4, 0.55);
 await api('setCamera', 0, 0.46, 8.2);
@@ -386,90 +217,208 @@ await api('setYaw', Math.PI);
 await sleep(200);
 await api('startCharge');
 const previewOk = await waitFor(async () => {
-  const s = await getState();
-  return s.charge >= 0.95 && !!s.preview && s.preview.water === false && s.preview.y >= 1.4;
-}, 4000, '蓄力落点预览高台');
+  const q = await getState();
+  return q.charge >= 0.95 && !!q.preview && q.preview.water === false && q.preview.y >= 1.4;
+}, 8000, '蓄力落点预览（高台）');
 const prevState = await getState();
-check('蓄力时出现落点预览圈', previewOk, prevState.preview ? JSON.stringify(prevState.preview) : 'null');
+check('蓄力时出现落点预览圈（高台 y≈1.5）', previewOk, prevState.preview ? JSON.stringify(prevState.preview) : 'null');
 await api('endCharge');
-const jumpedIsland = await waitFor(async () => {
-  const s = await getState();
-  return s.grounded && s.floorY >= 1.4 && s.freeTasks.island === true;
-}, 5000, '跳到高台并记跳岛');
-check('跳上高台 + 清单记跳岛', jumpedIsland, 'floorY=' + (await getState()).floorY);
+const jumped = await waitFor(async () => {
+  const q = await getState();
+  return q.grounded && q.dying === 0 && q.floorY >= 1.4 && q.freeTasks.island === true;
+}, 8000, '黏脚满蓄力跳上高台并记跳岛');
+const landSt = await getState();
+check('黏脚满蓄力跳上高台 + 清单记「跳岛」', jumped, 'floorY=' + landSt.floorY + ' tasks=' + JSON.stringify(landSt.freeTasks));
 check('起跳后落点预览收起', (await getState()).preview === null);
-await sleep(200);
+
+// 拿 / 丢 / 再捡斧子
+await api('teleport', 2.7, 3.2);
+await api('pressAct');
+const gotAxe = await waitFor(async () => (await getState()).held === 'axe', 5000, '捡起斧子');
+check('走到斧子旁按拿能捡起斧子', gotAxe);
+await api('pressDrop');
+const dropped = await waitFor(async () => (await getState()).held === null, 3000, '丢下斧子');
+check('丢斧子', dropped);
+await api('pressAct');
+const reAxe = await waitFor(async () => (await getState()).held === 'axe', 4000, '再捡起斧子');
+check('丢下后能再捡起来', reAxe);
+
+// 自由挥砍（空挥也挥）
+await waitFor(async () => { const q = await getState(); return q.grounded && !q.swinging; }, 3000, '等站稳');
+const airRes = await page.evaluate(() => { window.__sticky.pressAct(); return window.__sticky.getState(); });
+check('原地自由挥砍（不走路、空挥也挥）', airRes.job === null && airRes.swinging === true, JSON.stringify({ job: airRes.job, swinging: airRes.swinging }));
+await waitFor(async () => !(await getState()).swinging, 6000, '等这一刀收势');
+
+// 自由挥砍砍树 + 自动捡木头 + 记「砍树」清单
+const freeLv = await page.evaluate(() => window.SF.FREE);
+const chopTree = freeLv.trees[0]; // (8.8, 3.8)；别砍 (7.8,-4.0)：后面镜头遮挡用例要用
+check('边上有树、树位与配置一致', Math.abs(chopTree.x - 8.8) < 0.01 && Math.abs(chopTree.z - 3.8) < 0.01, JSON.stringify(chopTree));
+async function chopTreeAt(tree, targetWood) {
+  await api('teleport', tree.x - 0.65, tree.z);
+  await sleep(120);
+  await api('pressAct');
+  const t0 = Date.now();
+  while (Date.now() - t0 < 15000) {
+    const q = await getState();
+    if (q.wood >= targetWood && q.freeTasks.chop) return true;
+    // 自由挥砍：连按接力下一刀（0.44s 一刀），掉落的木头走近自动捡
+    if (q.grounded && !q.swinging && q.dying === 0) await api('pressAct');
+    await sleep(80);
+  }
+  return false;
+}
+const wood0 = (await getState()).wood;
+const chopped = await chopTreeAt(chopTree, wood0 + 2);
+const chopSt = await getState();
+check('自由挥砍砍倒树 + 自动捡木头（wood +2）', chopped && chopSt.wood >= wood0 + 2, 'wood=' + wood0 + '→' + chopSt.wood);
+check('砍倒树记「砍树」清单', chopSt.freeTasks.chop === true, JSON.stringify(chopSt.freeTasks));
+
+// 轻快满蓄力跳不过 1.75m 的沟 → 落水自动回岸（不再 +2 秒，不卡死）
+const tk = await page.evaluate(() => window.SF.edgeTakeoff(window.SF.FREE, 0, 2));
+check('主岛→左远岛沟宽约 1.75m', Math.abs(tk.gap - 1.75) < 0.1, 'gap=' + tk.gap.toFixed(2));
+check('传送到主岛缘起跳点', await api('teleport', tk.x, tk.z));
+await api('setYaw', tk.yaw);
+await api('setPreset', 0);
+await api('startCharge');
+const charged = await waitFor(async () => (await getState()).charge >= 0.98, 8000, '轻快蓄满力');
+const beforeJump = await getState();
+await api('endCharge');
+const splashed = await waitFor(async () => (await getState()).dying > 0, 8000, '轻快跳沟落水');
+const respawned = await waitFor(async () => {
+  const q = await getState();
+  return q.grounded && q.dying === 0 && q.terrain >= 0 && Math.hypot(q.pos.x - tk.x, q.pos.z - tk.z) < 0.35;
+}, 8000, '落水后回岸');
+const afterSplash = await getState();
+const dtJump = afterSplash.time - beforeJump.time;
+check('轻快满蓄力跳沟会落水并自动回岸', charged && splashed && respawned, '落点回 (' + afterSplash.pos.x.toFixed(2) + ', ' + afterSplash.pos.z.toFixed(2) + ') terrain=' + afterSplash.terrain);
+check('落水回岸不再 +2 秒（只走飞行 + 入水时间）', dtJump < 2.4 && dtJump > 0.7, '计时 +' + dtJump.toFixed(2) + 's');
+const pAfter0 = afterSplash.pos;
+await page.keyboard.down('KeyW');
+const walkAfter = await waitFor(async () => {
+  const q = await getState();
+  return Math.hypot(q.pos.x - pAfter0.x, q.pos.z - pAfter0.z) > 0.25;
+}, 4000, '回岸后还能走');
+await page.keyboard.up('KeyW');
+check('落水回岸后不卡死，能继续走', walkAfter, '移动 ' + Math.hypot((await getState()).pos.x - pAfter0.x, (await getState()).pos.z - pAfter0.z).toFixed(2) + 'm');
+
+console.log('\n== 3. P1 自由岛互动：看海 / 木马 / 猫 / 烤火 / 6 件事 / 6 星 / 镜头 / 菜单 ==');
+const spots = await page.evaluate(() => window.__sticky.freeSpots());
+check('freeSpots 带 P1 互动点（pier/horse/cat/fire/mushrooms/sign）', !!(spots.pier && spots.horse && spots.cat && spots.fire && spots.sign && spots.mushrooms && spots.mushrooms.length > 0), JSON.stringify({ pier: !!spots.pier, horse: !!spots.horse, cat: !!spots.cat, fire: !!spots.fire, sign: !!spots.sign, mushrooms: spots.mushrooms.length }));
+
 // 看海
-const spots1 = await page.evaluate(() => window.__sticky.freeSpots());
-await api('teleport', spots1.pier.x - spots1.pier.dirx * 3, spots1.pier.z - spots1.pier.dirz * 3);
-await waitFor(async () => (await getState()).interact === 'pier', 4000, '栈桥互动');
+await api('teleport', spots.pier.x - spots.pier.dirx * 3, spots.pier.z - spots.pier.dirz * 3);
+const pierNear = await waitFor(async () => (await getState()).interact === 'pier', 5000, '栈桥边看海互动');
+// 提示条原文是「在栈桥边看会儿海 · 按 E 或点这里」——注意是「看会儿海」，别只匹配「看海」
+const pierHintOk = await waitFor(async () => {
+  const t = await page.locator('#hintText').textContent();
+  return t.includes('看会儿海') || t.includes('看海');
+}, 4000, '看海提示');
+check('栈桥边出现看海互动 + 提示条', pierNear && pierHintOk, 'interact=' + (await getState()).interact + ' hint=' + (await page.locator('#hintText').textContent()));
 await api('interact');
-await waitFor(async () => (await getState()).cinema === true, 4000, '看海');
-await sleep(150);
-check('看海记清单', (await getState()).freeTasks.sea === true);
+const cinemaOn = await waitFor(async () => (await getState()).cinema === true, 4000, '看海镜头');
+const seaMarked = await waitFor(async () => (await getState()).freeTasks.sea === true, 2000, '看海记清单');
+check('看海镜头进入并记「看海」', cinemaOn && seaMarked);
+const cinemaHudHidden = await waitFor(() => page.evaluate(() =>
+  document.body.classList.contains('cinema-mode') &&
+  getComputedStyle(document.getElementById('actions')).opacity === '0' &&
+  getComputedStyle(document.getElementById('stickyBar')).opacity === '0' &&
+  getComputedStyle(document.getElementById('freeCard')).opacity === '0' &&
+  getComputedStyle(document.getElementById('topRight')).opacity === '0'), 4000, '看海收起操作 HUD');
+check('看海时收起操作 HUD（actions/stickyBar/freeCard/topRight）', cinemaHudHidden);
+const cinemaHintOk = await waitFor(async () => {
+  const t = await page.locator('#hintText').textContent();
+  return t.includes('海风') && t.includes('起身');
+}, 2000, '看海提示条文案');
+check('看海提示条提示点屏幕 / 按 E 起身', cinemaHintOk, await page.locator('#hintText').textContent());
+await page.locator('#hintBar').click();
+const cinemaOff = await waitFor(async () => (await getState()).cinema === false, 4000, '点提示条起身');
+check('点提示条起身回到自由漫游', cinemaOff && await page.evaluate(() => !document.body.classList.contains('cinema-mode')));
+
+// 起身后应回到岸上并能走（回归：旧 exitCinema 把位置留在栈桥尽头 pierSeat，地形 -999，走不动也点不动）
+const standPos = await getState();
+await api('setCamera', spots.pier.yaw, 0.46, 8.2);
+await page.keyboard.down('KeyW');
+const walkBackLand = await waitFor(async () => {
+  const q = await getState();
+  return q.terrain >= 0 && Math.hypot(q.pos.x - standPos.pos.x, q.pos.z - standPos.pos.z) > 0.4;
+}, 4000, '看海起身后走回岸上');
+await page.keyboard.up('KeyW');
+const standAfter = await getState();
+check('看海起身后回到可走动的岸上（不卡在栈桥尽头）', walkBackLand && standAfter.terrain >= 0,
+  '起身位置 (' + standPos.pos.x.toFixed(2) + ', ' + standPos.pos.z.toFixed(2) + ') terrain=' + standPos.terrain +
+  ' → 移动 ' + Math.hypot(standAfter.pos.x - standPos.pos.x, standAfter.pos.z - standPos.pos.z).toFixed(2) + 'm terrain=' + standAfter.terrain);
+
+// 摇木马
+await api('teleport', spots.horse.x + 0.9, spots.horse.z);
+const horseNear = await waitFor(async () => (await getState()).interact === 'horse', 4000, '木马互动');
+check('木马边出现摇木马互动', horseNear, 'interact=' + (await getState()).interact);
 await api('interact');
-await waitFor(async () => (await getState()).cinema === false, 3000, '起身');
-// 木马 / 猫 / 火
-await api('teleport', spots1.horse.x + 0.9, spots1.horse.z);
-await waitFor(async () => (await getState()).interact === 'horse', 4000, '木马互动');
-await api('interact');
-await sleep(150);
-check('摇木马记清单', (await getState()).freeTasks.horse === true);
-const cat0 = spots1.cat;
+const horseDone = await waitFor(async () => (await getState()).freeTasks.horse === true, 2000, '摇木马记清单');
+check('摇木马记清单', horseDone);
+
+// 猫：靠近记任务、摸后跟随
+const cat0 = spots.cat;
 await api('teleport', cat0.x + 1.2, cat0.z);
-const catNear = await waitFor(async () => (await getState()).freeTasks.cat === true, 4000, '接近小猫记找猫');
-check('靠近小猫记找猫', catNear);
-await waitFor(async () => (await getState()).interact === 'cat', 3000, '小猫互动');
+const catMarked = await waitFor(async () => (await getState()).freeTasks.cat === true, 4000, '靠近小猫记找猫');
+check('靠近小猫记「找猫」', catMarked);
+const catNear = await waitFor(async () => (await getState()).interact === 'cat', 3000, '小猫互动');
+check('小猫边出现摸摸互动', catNear, 'interact=' + (await getState()).interact);
 await api('interact');
 await sleep(150);
 await api('teleport', cat0.x + 3.6, cat0.z + 0.6);
 const catFollowed = await waitFor(async () => {
   const c = (await page.evaluate(() => window.__sticky.freeSpots())).cat;
   return Math.hypot(c.x - cat0.x, c.z - cat0.z) > 1.4;
-}, 4000, '猫跟随');
-check('摸摸小猫后猫会跟上', catFollowed);
-await api('teleport', spots1.fire.x + 1.0, spots1.fire.z);
-await waitFor(async () => (await getState()).interact === 'fire', 4000, '篝火互动');
+}, 6000, '猫跟随');
+const catNow = (await page.evaluate(() => window.__sticky.freeSpots())).cat;
+check('摸摸小猫后猫会跟上', catFollowed, '猫从 (' + cat0.x.toFixed(1) + ',' + cat0.z.toFixed(1) + ') 到 (' + catNow.x.toFixed(1) + ',' + catNow.z.toFixed(1) + ')');
+
+// 烤火
+await api('teleport', spots.fire.x + 1.0, spots.fire.z);
+const fireNear = await waitFor(async () => (await getState()).interact === 'fire', 4000, '篝火互动');
+check('篝火边出现烤火互动', fireNear, 'interact=' + (await getState()).interact);
 await api('interact');
-await sleep(150);
-check('烤火记清单', (await getState()).freeTasks.fire === true);
-// 砍倒一棵树记清单
-await api('teleport', freeLv.axe.x + 0.4, freeLv.axe.z);
-await api('pressAct');
-await waitFor(async () => (await getState()).held === 'axe', 3000, '拿斧子');
-const ft2 = freeLv.trees[0];
-await api('teleport', ft2.x - 0.65, ft2.z);
-await api('pressAct');
-let chopTask = false;
-const taskT0 = Date.now();
-while (Date.now() - taskT0 < 9000) {
-  const s = await getState();
-  if (s.freeTasks.chop) { chopTask = true; break; }
-  if (s.grounded && !s.swinging) await api('pressAct');
-  await sleep(100);
-}
-check('砍倒一棵树记清单', chopTask, JSON.stringify((await getState()).freeTasks));
-const cardDone = await page.evaluate(() => ({
+const fireDone = await waitFor(async () => (await getState()).freeTasks.fire === true, 2000, '烤火记清单');
+check('烤火记清单', fireDone);
+
+// 小岛小事 6/6（砍树 / 跳岛在第二节已真实完成）
+const tasksNow = (await getState()).freeTasks;
+check('小岛小事 6 项全部完成', Object.keys(tasksNow).length === 6 && Object.values(tasksNow).every(Boolean), JSON.stringify(tasksNow));
+const cardNow = await page.evaluate(() => ({
   title: document.getElementById('fcTitle').textContent,
   done: document.getElementById('fcDone').textContent,
-  all: document.getElementById('freeCard').classList.contains('all-done')
+  all: document.getElementById('freeCard').classList.contains('all-done'),
+  doneItems: document.querySelectorAll('#freeCard .fc-item.done').length
 }));
-check('六件小事做完清单全亮', cardDone.all && cardDone.done === '6/6', JSON.stringify(cardDone));
-// 蘑菇 / 路牌
-const m0 = spots1.mushrooms[0];
+check('清单 6/6 全亮 + all-done + 标题「全做完啦」', cardNow.all && cardNow.done === '6/6' && cardNow.doneItems === 6 && cardNow.title === '全做完啦', JSON.stringify(cardNow));
+
+// 装饰小互动：蘑菇 / 歪路牌
+const m0 = spots.mushrooms[0];
 await api('teleport', m0.x, m0.z);
 const mushOk = await waitFor(async () => ((await getState()).decor || {}).mushroom >= 1, 3000, '踩蘑菇');
 check('踩到蘑菇会弹一下', mushOk, JSON.stringify((await getState()).decor));
-await api('teleport', spots1.sign.x, spots1.sign.z);
+await api('teleport', spots.sign.x, spots.sign.z);
 const signOk = await waitFor(async () => ((await getState()).decor || {}).sign >= 1, 3000, '碰路牌');
 check('路过歪路牌会晃', signOk, JSON.stringify((await getState()).decor));
-// 星星全收
-for (const star of freeLv.stars) {
+
+// 6 颗星：逐颗 teleport + waitFor stars 增加（不写死 sleep）
+const starTotal = freeLv.stars.length;
+let starsOk = starTotal === 6;
+for (let i = 0; i < starTotal; i++) {
+  const star = freeLv.stars[i];
   await api('teleport', star.x, star.z);
-  await sleep(150);
+  const got = await waitFor(async () => (await getState()).stars >= i + 1, 5000, '收第 ' + (i + 1) + ' 颗星');
+  if (!got) { starsOk = false; console.log('    第 ' + (i + 1) + ' 颗星没收到 @(' + star.x + ',' + star.z + ')'); }
 }
-const starsAll = await waitFor(async () => (await getState()).freeStarDone === true, 4000, '6 星集齐庆祝');
-check('6 颗星集齐触发庆祝', starsAll && (await getState()).stars === 6);
+const starDone = await waitFor(async () => {
+  const q = await getState();
+  return q.freeStarDone === true && q.stars === starTotal;
+}, 4000, '6 星集齐庆祝');
+const starSt = await getState();
+check('6 颗星全部收集', starsOk && starSt.stars === starTotal, 'stars=' + starSt.stars + '/' + starTotal);
+check('6 星集齐触发庆祝（freeStarDone）', starDone);
+check('右上角海星计数显示 ★ 6/6', (await page.locator('#starCount').textContent()).trim() === '★ 6/6', await page.locator('#starCount').textContent());
+
 // 镜头遮挡
 await api('teleport', 11.4, -4.2);
 await api('setCamera', -Math.PI / 2, 0.46, 8.2);
@@ -479,205 +428,702 @@ await api('teleport', -6, 6);
 await api('setCamera', 0, 0.46, 8.2);
 const occClear = await waitFor(async () => Math.abs((await getState()).camActual - 8.2) < 0.8, 3000, '空旷处镜头恢复');
 check('空旷处镜头恢复原距离', occClear, 'camActual=' + (await getState()).camActual);
+
+// 菜单：按钮齐全 / 菜单开图鉴 / 继续 / 重开 / 回标题
+await page.locator('#menuBtn').click();
+const menuOpen = await waitFor(async () => (await getState()).paused === true, 3000, '打开菜单');
+check('点 #menuBtn 打开菜单并暂停', menuOpen && await page.locator('#overlayMenu').isVisible());
+const menuBtns = await page.evaluate(() => ['resumeBtn', 'menuCollectBtn', 'menuRestartBtn', 'menuBackBtn', 'menuMuteBtn'].map((id) => {
+  const el = document.getElementById(id);
+  return { id, ok: !!el && el.offsetParent !== null };
+}));
+check('菜单按钮齐全（继续 / 图鉴 / 重开 / 回标题 / 声音）', menuBtns.every((b) => b.ok), menuBtns.map((b) => b.id + ':' + b.ok).join(' '));
+await page.locator('#menuCollectBtn').click();
+const colFromMenu = await waitFor(async () => {
+  const q = await getState();
+  return q.collectOpen === true && await page.locator('#overlayCollect').isVisible();
+}, 3000, '菜单打开图鉴');
+const colDom = await page.evaluate(() => ({
+  crops: document.querySelectorAll('#collectCrops .collect-item').length,
+  fish: document.querySelectorAll('#collectFish .collect-item').length,
+  base: document.getElementById('collectBase').textContent,
+  stats: document.querySelectorAll('#collectStats .collect-item').length
+}));
+check('菜单能打开图鉴，四块内容齐全（菜 3 / 鱼 4 / 基地 / 收藏）', colFromMenu && colDom.crops === 3 && colDom.fish === 4 && colDom.stats >= 3 && colDom.base.includes('秘密基地'), JSON.stringify(colDom));
+if (colFromMenu) await page.locator('#collectClose').click();
+else await api('closeCollect');
+const colClosed = await waitFor(async () => (await getState()).collectOpen === false, 3000, '关闭图鉴');
+check('#collectClose 关闭图鉴并回到菜单', colFromMenu && colClosed && await page.locator('#overlayCollect').isHidden() && await page.locator('#overlayMenu').isVisible());
+await page.locator('#resumeBtn').click();
+const resumed = await waitFor(async () => {
+  const q = await getState();
+  return q.paused === false && q.phase === 'playing';
+}, 3000, '继续游戏');
+check('#resumeBtn 继续游戏', resumed && await page.locator('#overlayMenu').isHidden());
+
+await page.locator('#menuBtn').click();
+await waitFor(async () => (await getState()).paused === true, 3000, '再开菜单');
+await page.locator('#menuRestartBtn').click();
+const restarted = await waitFor(async () => {
+  const q = await getState();
+  return q.phase === 'playing' && q.paused === false && q.wood === 0 && q.stars === 0 && q.freeStarDone === false &&
+    q.freeTasks && Object.values(q.freeTasks).every((v) => !v);
+}, 6000, '重开自由岛');
+const restSt = await getState();
+check('#menuRestartBtn 重开自由岛（木头/星星/清单/庆祝归零）', restarted, JSON.stringify({ wood: restSt.wood, stars: restSt.stars, freeStarDone: restSt.freeStarDone, tasks: restSt.freeTasks }));
+
+await page.locator('#menuBtn').click();
+await waitFor(async () => (await getState()).paused === true, 3000, '第三次开菜单');
+await page.locator('#menuBackBtn').click();
+const backMenu = await waitFor(async () => (await getState()).phase === 'menu', 4000, '回标题');
+check('#menuBackBtn 回标题：#overlayStart 可见、HUD 收起', backMenu && await page.locator('#overlayStart').isVisible() && await page.locator('#hud').isHidden());
+await page.locator('#startFreeBtn').click();
+const reEnter = await waitFor(async () => {
+  const q = await getState();
+  return q.phase === 'playing' && q.level === 'free' && q.free === true;
+}, 5000, '从标题再进自由岛');
+const reSt = await getState();
+check('从标题再进自由岛状态干净（wood/stars/清单归零）', reEnter && reSt.wood === 0 && reSt.stars === 0 && Object.values(reSt.freeTasks).every((v) => !v), JSON.stringify({ wood: reSt.wood, stars: reSt.stars, tasks: reSt.freeTasks }));
+
+console.log('\n== 4. P2：小菜园 / 钓鱼 / 秘密基地 / 图鉴 / 持久化 ==');
+let p2 = await getState();
+check('进入自由岛后 cozy 已初始化（4 格菜地 / 钓鱼 idle / 基地 0~3 级）',
+  !!p2.cozy && Array.isArray(p2.cozy.garden) && p2.cozy.garden.length === 4 && p2.cozy.garden.every((g) => g.stage === 'empty' && g.cropId === null) &&
+  !!p2.cozy.fishing && p2.cozy.fishing.phase === 'idle' && p2.cozy.base.stage === 0 && p2.cozy.base.maxStage === 3 &&
+  !!p2.cozy.crops && Object.keys(p2.cozy.crops).length === 3 && !!p2.cozy.fish && Object.keys(p2.cozy.fish).length === 4,
+  p2.cozy ? JSON.stringify({ garden: p2.cozy.garden.length, fishing: p2.cozy.fishing, base: p2.cozy.base, crops: p2.cozy.crops, fish: p2.cozy.fish }) : 'null');
+const spots2 = await page.evaluate(() => window.__sticky.freeSpots());
+const garden = spots2.garden;
+check('freeSpots 提供菜园 4 点 / 钓鱼点 / 基地点',
+  Array.isArray(garden) && garden.length === 4 && !!spots2.fishing && !!spots2.base,
+  JSON.stringify({ garden, fishing: spots2.fishing, base: spots2.base }));
+check('菜地点在主岛 y=0、基地点在高台 y=1.5、钓点在岸上 y=0',
+  (await api('terrainHeight', garden[0].x, garden[0].z)) === 0 &&
+  (await api('terrainHeight', spots2.base.x, spots2.base.z)) === 1.5 &&
+  (await api('terrainHeight', spots2.fishing.x, spots2.fishing.z)) === 0,
+  JSON.stringify({ gardenY: await api('terrainHeight', garden[0].x, garden[0].z), baseY: await api('terrainHeight', spots2.base.x, spots2.base.z), fishY: await api('terrainHeight', spots2.fishing.x, spots2.fishing.z) }));
+
+// ---- 小菜园：4 块地播种 → 催熟 → 收获 ----
+async function plantPlots(indices) {
+  const out = [];
+  for (const i of indices) {
+    await api('teleport', garden[i].x, garden[i].z);
+    const near = await waitFor(async () => {
+      const q = await getState();
+      return q.interact === 'garden' && q.interactIndex === i;
+    }, 4000, '菜地 ' + i + ' 互动');
+    await api('interact');
+    const ok = await waitFor(async () => {
+      const q = await getState();
+      return q.cozy.garden[i].cropId !== null && q.cozy.garden[i].stage === 'growing';
+    }, 2500, '菜地 ' + i + ' 播种');
+    const st = await getState();
+    out.push({ i, ok: near && ok, cropId: st.cozy.garden[i].cropId, cropName: st.cozy.garden[i].cropName, stage: st.cozy.garden[i].stage, grow: st.cozy.garden[i].grow });
+  }
+  return out;
+}
+async function harvestPlots(indices) {
+  let ok = true;
+  for (const i of indices) {
+    await api('teleport', garden[i].x, garden[i].z);
+    const near = await waitFor(async () => {
+      const q = await getState();
+      return q.interact === 'garden' && q.interactIndex === i;
+    }, 4000, '菜地 ' + i + ' 收获互动');
+    if (!near) { ok = false; continue; }
+    await api('interact');
+    const done = await waitFor(async () => {
+      const q = await getState();
+      return q.cozy.garden[i].cropId === null && q.cozy.garden[i].stage === 'empty';
+    }, 2500, '菜地 ' + i + ' 收获');
+    if (!done) ok = false;
+  }
+  return ok;
+}
+
+await api('teleport', garden[0].x, garden[0].z);
+const emptyHintOk = await waitFor(async () => {
+  const t = await page.locator('#hintText').textContent();
+  return t.includes('空着') && t.includes('种');
+}, 3000, '空地提示');
+check('空地提示条提示种菜', emptyHintOk, await page.locator('#hintText').textContent());
+
+const planted = await plantPlots([0, 1, 2, 3]);
+check('4 块菜地都能播种（空 → 生长中，cropId 非空）',
+  planted.every((p) => p.ok && !!p.cropId && p.stage === 'growing' && p.grow > 0),
+  JSON.stringify(planted.map((p) => p.cropId + ':' + p.grow + 's:' + p.stage)));
+const growHintOk = await waitFor(async () => {
+  const t = await page.locator('#hintText').textContent();
+  return t.includes('还在长') && t.includes('等');
+}, 3000, '生长中提示');
+check('生长中提示条显示还要等几秒', growHintOk, await page.locator('#hintText').textContent());
+
+const growN = await api('cozyGrow');
+const ripeOk = await waitFor(async () => (await getState()).cozy.garden.every((g) => g.stage === 'ripe' && g.t >= g.grow), 3000, 'cozyGrow 催熟');
+const ripeHintOk = await waitFor(async () => {
+  const t = await page.locator('#hintText').textContent();
+  return t.includes('收获');
+}, 3000, '成熟提示');
+check('cozyGrow() 让 4 块地成熟，提示条变「收获」', growN === 4 && ripeOk && ripeHintOk, 'grow=' + growN + ' hint=' + (await page.locator('#hintText').textContent()));
+
+const cropsBefore = Object.assign({}, (await getState()).cozy.crops);
+const expectCrops = Object.assign({}, cropsBefore);
+planted.forEach((p) => { expectCrops[p.cropId] = (expectCrops[p.cropId] || 0) + 1; });
+const harvested = await harvestPlots([0, 1, 2, 3]);
+const cropsAfter = (await getState()).cozy.crops;
+const cropsMatch = Object.keys(expectCrops).every((k) => cropsAfter[k] === expectCrops[k]);
+const gardenEmpty = (await getState()).cozy.garden.every((g) => g.cropId === null && g.stage === 'empty');
+check('成熟后收获：地块清空、对应作物计数 +1', harvested && cropsMatch && gardenEmpty, JSON.stringify({ expect: expectCrops, actual: cropsAfter }));
+
+// 图鉴：收获后对应 .collect-item.got 出现并带数量
+await page.locator('#collectBtn').click();
+const colOpen = await waitFor(async () => {
+  const q = await getState();
+  return q.collectOpen === true && await page.locator('#overlayCollect').isVisible();
+}, 3000, '#collectBtn 打开图鉴');
+const colCropDom = await page.evaluate(() => ({
+  got: Array.from(document.querySelectorAll('#collectCrops .collect-item.got')).map((el) => el.textContent),
+  all: document.querySelectorAll('#collectCrops .collect-item').length,
+  fishGot: document.querySelectorAll('#collectFish .collect-item.got').length,
+  base: document.getElementById('collectBase').textContent,
+  stats: Array.from(document.querySelectorAll('#collectStats .collect-item')).map((el) => el.textContent),
+  paused: window.__sticky.getState().paused
+}));
+const expectTypes = Object.keys(expectCrops).filter((k) => expectCrops[k] > 0);
+check('HUD #collectBtn 打开图鉴并暂停游戏', colOpen && colCropDom.paused === true);
+check('图鉴里已收获作物标 got 并带 ×数量', colCropDom.all === 3 && colCropDom.got.length === expectTypes.length && colCropDom.got.every((t) => /×\d+/.test(t)), JSON.stringify(colCropDom.got));
+check('还没钓鱼时鱼篓没有 got', colCropDom.fishGot === 0, 'fishGot=' + colCropDom.fishGot);
+check('图鉴基地/收藏块有内容', colCropDom.base.includes('秘密基地 0/3') && colCropDom.stats.length === 4 && colCropDom.stats.some((t) => t.includes('小岛小事')), JSON.stringify({ base: colCropDom.base, stats: colCropDom.stats }));
+if (colOpen) await page.locator('#collectClose').click();
+else await api('closeCollect');
+const colHudClosed = await waitFor(async () => {
+  const q = await getState();
+  return q.collectOpen === false && q.paused === false;
+}, 3000, '关闭图鉴恢复游戏');
+check('#collectClose 关闭图鉴并恢复游戏', colOpen && colHudClosed && await page.locator('#overlayCollect').isHidden());
+
+// ---- 钓鱼：抛竿 → 咬钩 → 收竿 ----
+const fishSpot = spots2.fishing;
+await api('teleport', fishSpot.x, fishSpot.z);
+const fishNear = await waitFor(async () => (await getState()).interact === 'fishing', 4000, '钓鱼点互动');
+check('钓鱼点出现钓鱼互动', fishNear, 'interact=' + (await getState()).interact + ' hint=' + (await page.locator('#hintText').textContent()));
+await api('interact');
+const fishingOn = await waitFor(async () => {
+  const q = await getState();
+  return q.fishing === true && q.cozy && q.cozy.fishing.phase === 'wait';
+}, 3000, '抛竿等待咬钩');
+check('抛竿后进入等待咬钩（fishing=true, phase=wait）', fishingOn);
+const waitHintOk = await waitFor(async () => (await page.locator('#hintText').textContent()).includes('等鱼儿咬钩'), 2000, '等咬钩提示');
+check('等咬钩时提示条有提示', waitHintOk, await page.locator('#hintText').textContent());
+const fishBefore = Object.assign({}, (await getState()).cozy.fish);
+// cozyBite + 读咬钩相位/提示 一帧内同步做完，避免错过 1.15s 咬钩窗口
+const biteRes = await page.evaluate(() => {
+  window.__sticky.cozyBite();
+  const st = window.__sticky.getState();
+  return { phase: st.cozy.fishing.phase, hint: document.getElementById('hintText').textContent, fishing: st.fishing };
+});
+check('cozyBite() 让鱼咬钩（phase=bite，提示条变咬钩）', biteRes.fishing === true && biteRes.phase === 'bite' && biteRes.hint.includes('咬钩'), JSON.stringify(biteRes));
+await api('interact');
+const caught = await waitFor(async () => {
+  const q = await getState();
+  return q.fishing === false && q.cozy.fishing.phase === 'idle' && sumVals(q.cozy.fish) === sumVals(fishBefore) + 1;
+}, 3000, '收竿钓到鱼');
+const fishAfter = (await getState()).cozy.fish;
+const caughtId = Object.keys(fishAfter).find((k) => fishAfter[k] > (fishBefore[k] || 0));
+check('咬钩后收竿钓到鱼，鱼篓 +1', caught && !!caughtId, JSON.stringify({ before: fishBefore, after: fishAfter }));
+const saveAfterCatch = await api('getSave');
+check('钓到鱼后写入存档 cozy.fish', !!caughtId && !!saveAfterCatch.cozy && saveAfterCatch.cozy.fish[caughtId] === fishAfter[caughtId], JSON.stringify(saveAfterCatch.cozy && saveAfterCatch.cozy.fish));
+await page.locator('#collectBtn').click();
+const fishColOpen = await waitFor(async () => (await getState()).collectOpen === true, 3000, '开图鉴看鱼');
+const fishGotDom = await page.evaluate(() => Array.from(document.querySelectorAll('#collectFish .collect-item.got')).map((el) => el.textContent));
+if (fishColOpen) await page.locator('#collectClose').click();
+else await api('closeCollect');
+await waitFor(async () => (await getState()).collectOpen === false, 3000, '关图鉴');
+check('图鉴鱼篓出现对应鱼的 got 项', fishColOpen && fishGotDom.length === 1 && /×1/.test(fishGotDom[0]), JSON.stringify(fishGotDom));
+
+// ---- 秘密基地：三级（缺料提示 → 升级 → 扣木头/作物/鱼）----
+const baseSpot = spots2.base;
+await api('teleport', baseSpot.x, baseSpot.z);
+const baseNear = await waitFor(async () => (await getState()).interact === 'base', 4000, '基地互动');
+check('秘密基地出现建造互动', baseNear, 'interact=' + (await getState()).interact + ' hint=' + (await page.locator('#hintText').textContent()));
+const miss0 = await page.evaluate(() => {
+  window.__sticky.interact();
+  const st = window.__sticky.getState();
+  return { toast: document.getElementById('toast').textContent, stage: st.cozy.base.stage, wood: st.wood };
+});
+check('没木头时基地不升级并提示「木头还差 2 根」', miss0.stage === 0 && miss0.wood === 0 && miss0.toast.includes('木头还差 2 根'), JSON.stringify(miss0));
+
+const giveRes = await api('giveWood', 6);
+check('giveWood(6) 补到 6 根木头', giveRes === 6 && (await getState()).wood === 6, 'wood=' + giveRes);
+const woodBefore1 = (await getState()).wood;
+await api('interact');
+const st1ok = await waitFor(async () => (await getState()).cozy.base.stage === 1, 3000, '基地升到 1 级');
+const after1 = await getState();
+check('基地升到 1 级（搭个小木棚），扣木头 2', st1ok && after1.wood === woodBefore1 - 2 && after1.cozy.crops.carrot + after1.cozy.crops.strawberry + after1.cozy.crops.pumpkin === 4,
+  'stage=' + after1.cozy.base.stage + ' wood=' + woodBefore1 + '→' + after1.wood + ' crops=' + JSON.stringify(after1.cozy.crops));
+
+const woodBefore2 = (await getState()).wood;
+await api('interact');
+const st2ok = await waitFor(async () => (await getState()).cozy.base.stage === 2, 3000, '基地升到 2 级');
+const after2 = await getState();
+check('基地升到 2 级（挂灯串、铺小毯），扣木头 2 + 作物 2', st2ok && after2.wood === woodBefore2 - 2 && sumVals(after2.cozy.crops) === 2,
+  'stage=' + after2.cozy.base.stage + ' wood=' + woodBefore2 + '→' + after2.wood + ' crops=' + JSON.stringify(after2.cozy.crops));
+
+// 3 级要 作物 3 + 鱼 1；此时只有 2 个作物 → 应拒绝并提示
+const miss3 = await page.evaluate(() => {
+  window.__sticky.interact();
+  const st = window.__sticky.getState();
+  return { toast: document.getElementById('toast').textContent, stage: st.cozy.base.stage, wood: st.wood, crops: st.cozy.crops, fish: st.cozy.fish };
+});
+check('材料不够升 3 级时拒绝并提示缺「作物还差 1 个」',
+  miss3.stage === 2 && miss3.wood === 2 && sumVals(miss3.crops) === 2 && miss3.toast.includes('作物还差 1 个'),
+  JSON.stringify({ toast: miss3.toast, stage: miss3.stage, wood: miss3.wood, crops: miss3.crops }));
+
+// 再种一轮补齐作物（4 块地播种 → 催熟 → 收获 → 共 6 个）
+const planted2 = await plantPlots([0, 1, 2, 3]);
+check('第二轮 4 块地也能播种', planted2.every((p) => p.ok && !!p.cropId), JSON.stringify(planted2.map((p) => p.cropId)));
+await api('cozyGrow');
+const ripe2 = await waitFor(async () => (await getState()).cozy.garden.every((g) => g.stage === 'ripe'), 3000, '第二轮催熟');
+const harvested2 = await harvestPlots([0, 1, 2, 3]);
+const crops2 = (await getState()).cozy.crops;
+check('第二轮收获后作物共 6 个', ripe2 && harvested2 && sumVals(crops2) === 6, JSON.stringify(crops2));
+
+// 3 级：扣木头 2 + 作物 3 + 鱼 1，并触发满级庆祝（先走回基地点，别在菜地里按 E）
+await api('teleport', baseSpot.x, baseSpot.z);
+const baseNear3 = await waitFor(async () => {
+  const q = await getState();
+  return q.interact === 'base';
+}, 5000, '第三轮回到基地互动');
+check('收完菜回到基地点出现建造互动', baseNear3, 'interact=' + (await getState()).interact);
+const build3 = await page.evaluate(() => {
+  window.__sticky.interact();
+  const st = window.__sticky.getState();
+  return { toast: document.getElementById('toast').textContent, stage: st.cozy.base.stage, wood: st.wood, crops: st.cozy.crops, fish: st.cozy.fish, phase: st.phase };
+});
+check('基地升到 3 级（藏宝箱、插小旗），扣木头 2 + 作物 3 + 鱼 1',
+  build3.stage === 3 && build3.wood === 0 && sumVals(build3.crops) === 3 && sumVals(build3.fish) === 0 && build3.toast.includes('秘密基地搭好啦'),
+  JSON.stringify({ toast: build3.toast, stage: build3.stage, wood: build3.wood, crops: build3.crops, fish: build3.fish }));
+check('满级后仍在正常游玩状态', build3.phase === 'playing');
+const baseFullHint = await waitFor(async () => {
+  const t = await page.locator('#hintText').textContent();
+  return t.includes('搭好啦');
+}, 3000, '满级基地提示');
+check('满级基地提示条提示「搭好啦」', baseFullHint, await page.locator('#hintText').textContent());
+
+// 满级后基地互动改为看图鉴
+await api('interact');
+const baseOpensCollect = await waitFor(async () => {
+  const q = await getState();
+  return q.collectOpen === true && await page.locator('#overlayCollect').isVisible();
+}, 3000, '满级基地看图鉴');
+const colBaseDom = await page.evaluate(() => ({
+  base: document.getElementById('collectBase').textContent,
+  stats: Array.from(document.querySelectorAll('#collectStats .collect-item')).map((el) => el.textContent),
+  cropGot: Array.from(document.querySelectorAll('#collectCrops .collect-item.got')).map((el) => el.textContent),
+  fishGot: Array.from(document.querySelectorAll('#collectFish .collect-item.got')).map((el) => el.textContent)
+}));
+check('满级后基地互动打开图鉴', baseOpensCollect);
+check('图鉴显示基地 3/3 搭好啦 + 收藏项', colBaseDom.base.includes('3/3') && colBaseDom.base.includes('搭好啦') && colBaseDom.stats.some((t) => t.includes('秘密基地') && t.includes('3/3')), JSON.stringify(colBaseDom.base));
+check('图鉴保留作物/鱼的已收集记录', colBaseDom.cropGot.length >= 1 && colBaseDom.fishGot.length === 1, JSON.stringify({ crops: colBaseDom.cropGot, fish: colBaseDom.fishGot }));
+if (baseOpensCollect) {
+  await page.locator('#collectClose').click();
+  await waitFor(async () => (await getState()).collectOpen === false, 3000, '关图鉴');
+} else {
+  await api('closeCollect');
+}
+
+// ---- 持久化：存档形状 + 刷新后进度保留 ----
+const saveBefore = await api('getSave');
+const saveKeys = Object.keys(saveBefore).sort().join(',');
+check('存档形状 {muted, seenHelp, cozy}，不再有 unlocked / best', saveKeys === 'cozy,muted,seenHelp' && saveBefore.unlocked === undefined && saveBefore.best === undefined, saveKeys);
+const snapCozy = saveBefore.cozy;
+check('存档 cozy 含 crops / fish / ever / baseStage / garden，且基地 3 级',
+  !!snapCozy && !!snapCozy.crops && !!snapCozy.fish && !!snapCozy.ever && snapCozy.baseStage === 3 && Array.isArray(snapCozy.garden) && snapCozy.garden.length === 4,
+  snapCozy ? JSON.stringify({ baseStage: snapCozy.baseStage, crops: snapCozy.crops, fish: snapCozy.fish, ever: snapCozy.ever, garden: snapCozy.garden }) : 'null');
+const lsRaw = await page.evaluate(() => window.localStorage.getItem('stickyfeet.v2.save'));
+let lsParsed = null;
+try { lsParsed = JSON.parse(lsRaw); } catch (e) { /* ignore */ }
+check('localStorage stickyfeet.v2.save 已写入 cozy 进度', !!lsParsed && JSON.stringify(lsParsed.cozy) === JSON.stringify(snapCozy), lsRaw ? lsRaw.slice(0, 120) : 'null');
+const cozyBeforeReload = (await getState()).cozy;
+const stateSnap = { crops: cozyBeforeReload.crops, fish: cozyBeforeReload.fish, base: cozyBeforeReload.base };
+
+await page.reload();
+await page.waitForFunction(() => !!window.__sticky && window.__sticky.getState().phase === 'menu', null, { timeout: 15000 });
+const saveAfterReload = await api('getSave');
+check('刷新后菜单阶段存档仍在（cozy 深比较一致）', !!saveAfterReload.cozy && JSON.stringify(saveAfterReload.cozy) === JSON.stringify(snapCozy), JSON.stringify(saveAfterReload.cozy && { baseStage: saveAfterReload.cozy.baseStage, crops: saveAfterReload.cozy.crops, fish: saveAfterReload.cozy.fish }));
+check('刷新后开始界面仍是单按钮自由岛', await page.locator('#overlayStart').isVisible() && (await page.locator('#overlayStart button').count()) === 1);
+await page.locator('#startFreeBtn').click();
+await waitFor(async () => (await getState()).phase === 'playing', 5000, '刷新后再进自由岛');
+const cozyAfterReload = (await getState()).cozy;
+check('刷新后重新上岛：作物/鱼篓/基地与刷新前一致',
+  !!cozyAfterReload && JSON.stringify(cozyAfterReload.crops) === JSON.stringify(stateSnap.crops) &&
+  JSON.stringify(cozyAfterReload.fish) === JSON.stringify(stateSnap.fish) &&
+  cozyAfterReload.base.stage === stateSnap.base.stage && cozyAfterReload.base.maxStage === 3,
+  JSON.stringify({ before: stateSnap, after: cozyAfterReload && { crops: cozyAfterReload.crops, fish: cozyAfterReload.fish, base: cozyAfterReload.base } }));
+await page.locator('#collectBtn').click();
+const colAfterReload = await waitFor(async () => (await getState()).collectOpen === true, 3000, '刷新后开图鉴');
+const colReloadDom = await page.evaluate(() => ({
+  base: document.getElementById('collectBase').textContent,
+  cropGot: document.querySelectorAll('#collectCrops .collect-item.got').length,
+  fishGot: document.querySelectorAll('#collectFish .collect-item.got').length
+}));
+await page.locator('#collectClose').click();
+await waitFor(async () => (await getState()).collectOpen === false, 3000, '刷新后关图鉴');
+check('刷新后图鉴仍显示已收集内容（基地 3/3、作物/鱼 got）',
+  colAfterReload && colReloadDom.base.includes('3/3') && colReloadDom.cropGot >= 1 && colReloadDom.fishGot === 1,
+  JSON.stringify(colReloadDom));
+
+// ============================================================
+// P3 空投：小飞机 → 投箱 → 伞降落地 → 按 E 开箱 → 奖励入账 + 存档
+// ============================================================
+console.log('\n== 5. P3 空投：小飞机 → 投箱 → 伞降落地 → 开箱奖励入账与存档 ==');
+const p3Start = await getState();
+check('P3 开始时（刷新重进后）空投为 idle（timer>0 / crate=null / plane=null）',
+  !!p3Start.airdrop && p3Start.airdrop.phase === 'idle' && p3Start.airdrop.timer > 0 &&
+  p3Start.airdrop.crate === null && p3Start.airdrop.plane === null,
+  p3Start.airdrop ? JSON.stringify(p3Start.airdrop) : 'null');
+
+const flySt = await page.evaluate(() => window.__sticky.airdropNow());
+check('airdropNow() 立刻起飞：phase=flying、plane 出现、crate=null',
+  !!flySt && flySt.phase === 'flying' && !!flySt.plane && flySt.crate === null &&
+  typeof flySt.plane.progress === 'number' && flySt.plane.progress < 0.2,
+  flySt ? JSON.stringify({ phase: flySt.phase, plane: flySt.plane, crate: flySt.crate, timer: flySt.timer }) : 'null');
+
+// 落地约 8s 游戏时间（投箱 0.55*6.5=3.575s + 伞降 3.1~4.4s）；软件渲染低帧率下超时放宽到 28s，期间不做别的等待
+const landedOk = await waitFor(async () => {
+  const q = await getState();
+  return !!q.airdrop && q.airdrop.phase === 'landed' && !!q.airdrop.crate && q.airdrop.plane === null;
+}, 28000, '空投箱伞降落地');
+const landedSt = await getState();
+const crate = await api('airdropPos');
+const crateState = landedSt.airdrop.crate;
+check('等至 airdrop.phase=landed 且 crate 非空、plane 收起',
+  landedOk && !!crate && !!crateState && crate.x === crateState.x && crate.z === crateState.z && Math.abs(crate.y) < 0.01,
+  JSON.stringify({ crate: crateState, timer: landedSt.airdrop.timer, phase: landedSt.airdrop.phase }));
+const crateSafe = crate || { x: 0, z: 0, y: -999 };
+const crateTerrain = await api('terrainHeight', crateSafe.x, crateSafe.z);
+const crateR = Math.hypot(crateSafe.x, crateSafe.z);
+check('空投箱落在主岛陆地（terrainHeight=0，岛心 3.5~12m）',
+  !!crate && crateTerrain === 0 && crateR >= 3.4 && crateR <= 12.1,
+  'crate=(' + crateSafe.x.toFixed(2) + ', ' + crateSafe.z.toFixed(2) + ') r=' + crateR.toFixed(2) + ' terrain=' + crateTerrain + ' y=' + crateSafe.y);
+
+const crateTp = crate ? await api('teleport', crate.x, crate.z) : false;
+const crateNear = await waitFor(async () => (await getState()).interact === 'airdrop', 5000, '空投箱互动');
+const crateHintOk = await waitFor(async () => (await page.locator('#hintText').textContent()).includes('空投箱'), 4000, '空投箱提示');
+check('传送到空投箱边出现开箱互动 + 提示条',
+  crateTp && crateNear && crateHintOk,
+  'interact=' + (await getState()).interact + ' hint=' + (await page.locator('#hintText').textContent()));
+
+const beforeOpen = await getState();
+const saveBeforeOpen = await api('getSave');
+const openRes = await page.evaluate(() => {
+  window.__sticky.interact();
+  const st = window.__sticky.getState();
+  return {
+    toast: document.getElementById('toast').textContent,
+    airdrop: st.airdrop,
+    wood: st.wood,
+    crops: st.cozy.crops,
+    fish: st.cozy.fish,
+    save: window.__sticky.getSave()
+  };
+});
+check('开箱后箱子收起：airdrop 回 idle、crate=null、下一趟倒计时 70~110s',
+  !!openRes.airdrop && openRes.airdrop.phase === 'idle' && openRes.airdrop.crate === null && openRes.airdrop.plane === null &&
+  openRes.airdrop.timer >= 69.5 && openRes.airdrop.timer <= 110.5,
+  JSON.stringify(openRes.airdrop));
+
+// 奖励：木 +3（35%）/ 菜 +1（35%）/ 鱼 +1（30%），恰好一种到账
+const dWood = openRes.wood - beforeOpen.wood;
+const dCrops = sumVals(openRes.crops) - sumVals(beforeOpen.cozy.crops);
+const dFish = sumVals(openRes.fish) - sumVals(beforeOpen.cozy.fish);
+const rewardKind = (dWood === 3 && dCrops === 0 && dFish === 0) ? 'wood'
+  : (dCrops === 1 && dWood === 0 && dFish === 0) ? 'crop'
+    : (dFish === 1 && dWood === 0 && dCrops === 0) ? 'fish' : null;
+check('开箱奖励到账：木头 +3 / 菜 +1 / 鱼 +1 恰好一种',
+  !!rewardKind,
+  JSON.stringify({
+    reward: rewardKind, dWood, dCrops, dFish,
+    wood: beforeOpen.wood + '→' + openRes.wood,
+    cropsBefore: beforeOpen.cozy.crops, cropsAfter: openRes.crops,
+    fishBefore: beforeOpen.cozy.fish, fishAfter: openRes.fish
+  }));
+let rewardId = null;
+let rewardName = null;
+if (rewardKind === 'crop') rewardId = Object.keys(openRes.crops).find((k) => openRes.crops[k] > beforeOpen.cozy.crops[k]);
+if (rewardKind === 'fish') rewardId = Object.keys(openRes.fish).find((k) => openRes.fish[k] > beforeOpen.cozy.fish[k]);
+if (rewardId) {
+  rewardName = await page.evaluate(({ kind, id }) => {
+    const list = kind === 'crop' ? window.SF.CozyLogic.CROPS : window.SF.CozyLogic.FISH;
+    const it = list.find((x) => x.id === id);
+    return it ? it.name : null;
+  }, { kind: rewardKind, id: rewardId });
+}
+const expectLabel = rewardKind === 'wood' ? '木头 ×3' : (rewardName ? rewardName + ' ×1' : '');
+check('开箱 toast 文案与奖励一致（空投补给：…）',
+  !!rewardKind && !!expectLabel && openRes.toast.includes('空投补给：' + expectLabel),
+  openRes.toast + ' / expect 空投补给：' + expectLabel);
+
+// 菜/鱼：进 cozy 库存 + 图鉴 ever + 存档；木头：只加本次游玩，不动 cozy 存档
+const cozyBeforeOpen = saveBeforeOpen.cozy;
+const cozyAfterOpen = openRes.save.cozy;
+if (rewardKind === 'crop' || rewardKind === 'fish') {
+  const kindKey = rewardKind === 'crop' ? 'crops' : 'fish';
+  const beforeN = cozyBeforeOpen ? (cozyBeforeOpen[kindKey][rewardId] || 0) : -1;
+  const afterN = cozyAfterOpen ? (cozyAfterOpen[kindKey][rewardId] || 0) : -1;
+  check('菜/鱼奖励写入存档 cozy 计数 +1，并记入图鉴 ever',
+    afterN === beforeN + 1 && !!cozyAfterOpen.ever && cozyAfterOpen.ever[kindKey][rewardId] === true,
+    JSON.stringify({ kind: rewardKind, id: rewardId, name: rewardName, before: beforeN, after: afterN, ever: cozyAfterOpen && cozyAfterOpen.ever && cozyAfterOpen.ever[kindKey] }));
+} else {
+  check('木头奖励不入 cozy 存档（wood 只算本次游玩，cozy 存档不变）',
+    !!cozyAfterOpen && JSON.stringify(cozyAfterOpen) === JSON.stringify(cozyBeforeOpen),
+    'wood +3, cozy save unchanged');
+}
+const lsAfterOpen = await page.evaluate(() => {
+  try { return JSON.parse(window.localStorage.getItem('stickyfeet.v2.save')); } catch (e) { return null; }
+});
+check('开箱后 localStorage 存档与 getSave().cozy 一致',
+  !!lsAfterOpen && JSON.stringify(lsAfterOpen.cozy) === JSON.stringify(cozyAfterOpen),
+  lsAfterOpen ? JSON.stringify(lsAfterOpen.cozy).slice(0, 150) : 'null');
+
+// idle 状态下再次 airdropNow() 能正常起飞（之后立刻刷新，不等它落地）
+const againSt = await page.evaluate(() => window.__sticky.airdropNow());
+check('idle 时再次 airdropNow() 能正常起飞',
+  !!againSt && againSt.phase === 'flying' && !!againSt.plane && againSt.crate === null,
+  JSON.stringify(againSt && { phase: againSt.phase, plane: !!againSt.plane, crate: againSt.crate }));
+
+// 刷新：奖励保留（菜/鱼进存档）、木头不保留、空投重置为 idle
+await page.reload();
+await page.waitForFunction(() => !!window.__sticky && window.__sticky.getState().phase === 'menu', null, { timeout: 15000 });
+const saveAfterP3 = await api('getSave');
+check('刷新后 P3 开箱后的 cozy 进度仍在（与开箱后存档深比较一致，且存档无 airdrop 字段）',
+  !!saveAfterP3.cozy && JSON.stringify(saveAfterP3.cozy) === JSON.stringify(cozyAfterOpen) && saveAfterP3.airdrop === undefined,
+  JSON.stringify(saveAfterP3.cozy && { crops: saveAfterP3.cozy.crops, fish: saveAfterP3.cozy.fish, ever: saveAfterP3.cozy.ever }));
+await page.locator('#startFreeBtn').click();
+await waitFor(async () => (await getState()).phase === 'playing', 5000, 'P3 刷新后再进自由岛');
+const p3After = await getState();
+check('刷新后重进：菜/鱼库存与开箱后一致（木头不保留）',
+  !!p3After.cozy && JSON.stringify(p3After.cozy.crops) === JSON.stringify(openRes.crops) &&
+  JSON.stringify(p3After.cozy.fish) === JSON.stringify(openRes.fish) && p3After.wood === 0,
+  JSON.stringify({ crops: p3After.cozy && p3After.cozy.crops, fish: p3After.cozy && p3After.cozy.fish, wood: p3After.wood }));
+check('刷新后空投重置为 idle（timer>0、不落旧箱）',
+  !!p3After.airdrop && p3After.airdrop.phase === 'idle' && p3After.airdrop.crate === null && p3After.airdrop.plane === null && p3After.airdrop.timer > 0,
+  JSON.stringify(p3After.airdrop));
+if (rewardKind === 'crop' || rewardKind === 'fish') {
+  await page.locator('#collectBtn').click();
+  const p3ColOpen = await waitFor(async () => (await getState()).collectOpen === true, 3000, 'P3 刷新后开图鉴');
+  const p3GotText = await page.evaluate(({ kind }) => Array.from(
+    document.querySelectorAll(kind === 'crop' ? '#collectCrops .collect-item.got' : '#collectFish .collect-item.got')
+  ).map((el) => el.textContent), { kind: rewardKind });
+  if (p3ColOpen) await page.locator('#collectClose').click();
+  else await api('closeCollect');
+  await waitFor(async () => (await getState()).collectOpen === false, 3000, 'P3 关图鉴');
+  check('图鉴里能看到空投奖励的菜/鱼（刷新后仍在）',
+    p3ColOpen && !!rewardName && p3GotText.some((t) => t.includes(rewardName) && /×\d+/.test(t)),
+    JSON.stringify(p3GotText));
+}
 await page.close();
 
-console.log('\n== 6. 手机竖屏 390×844 布局/触摸 ==');
+// ============================================================
+// 手机竖屏 390×844
+// ============================================================
+console.log('\n== 6. 手机竖屏 390×844：开始界面 / HUD / 触摸点地 / 图鉴 ==');
 const mctx = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 });
 const mpage = await mctx.newPage();
 const merrors = [];
-mpage.on('pageerror', (e) => merrors.push(e.message));
+watchErrors(mpage, merrors, 'm:');
 await mpage.goto(url);
 await mpage.waitForFunction(() => !!window.__sticky && window.__sticky.getState().phase === 'menu', null, { timeout: 15000 });
-await mpage.screenshot({ path: path.join(root, '..', '..', 'tmp', 'sticky-m-title.png') });
-check('手机开始界面不横向溢出', await mpage.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
-await mpage.locator('.level-card').nth(0).tap();
-await mpage.waitForFunction(() => window.__sticky.getState().phase === 'playing', null, { timeout: 5000 });
-await mpage.waitForTimeout(2700);
-const layout = await mpage.evaluate(() => {
-  const ids = ['questCard', 'topRight', 'hintBar', 'stickyBar', 'actions'];
-  const rects = {};
-  ids.forEach((id) => {
-    const r = document.getElementById(id).getBoundingClientRect();
-    rects[id] = { x: r.x, y: r.y, w: r.width, h: r.height, r: r.right, b: r.bottom };
-  });
-  function overlap(a, b) {
-    return !(a.r <= b.x || b.r <= a.x || a.b <= b.y || b.b <= a.y);
-  }
-  const pairs = [];
-  for (let i = 0; i < ids.length; i++) for (let j = i + 1; j < ids.length; j++) {
-    if (overlap(rects[ids[i]], rects[ids[j]])) pairs.push(ids[i] + '×' + ids[j]);
-  }
-  const small = [];
-  document.querySelectorAll('#hud button').forEach((b) => {
-    const r = b.getBoundingClientRect();
-    if (r.width < 44 || r.height < 44) small.push(b.id + ':' + Math.round(r.width) + 'x' + Math.round(r.height));
-  });
-  return { pairs, small, overflow: document.documentElement.scrollWidth > window.innerWidth + 1, rects };
-});
-check('手机 HUD 各块不重叠', layout.pairs.length === 0, layout.pairs.join(', ') || 'ok');
-check('手机按钮都 ≥ 44px', layout.small.length === 0, layout.small.join(', ') || 'ok');
-check('手机页面不横向溢出', !layout.overflow);
-// 触摸点地走
-const mp0 = await mpage.evaluate(() => window.__sticky.getState().pos);
-const mscr = await mpage.evaluate(() => {
-  const st = window.__sticky.getState();
-  const lv = window.SF.LEVELS[st.level - 1];
-  const fx = -Math.sin(lv.spawn.face), fz = -Math.cos(lv.spawn.face);
-  return window.__sticky.worldToScreen(st.pos.x + fx * 2.4, 0.02, st.pos.z + fz * 2.4);
-});
-await mpage.touchscreen.tap(mscr.x, mscr.y);
-await mpage.waitForTimeout(1800);
-const mp1 = await mpage.evaluate(() => window.__sticky.getState().pos);
-check('手机触摸点地能移动', Math.hypot(mp1.x - mp0.x, mp1.z - mp0.z) > 0.3, '移动 ' + Math.hypot(mp1.x - mp0.x, mp1.z - mp0.z).toFixed(2) + 'm');
-await mpage.screenshot({ path: path.join(root, '..', '..', 'tmp', 'sticky-m-play.png') });
-await mpage.evaluate(() => window.__sticky.backToMenu());
-await sleep(200);
-await mpage.locator('#freeRoamBtn').tap();
-await mpage.waitForFunction(() => window.__sticky.getState().phase === 'playing' && window.__sticky.getState().free, null, { timeout: 5000 });
-await sleep(300);
-const fport = await mpage.evaluate(() => {
-  const g = (id) => { const r = document.getElementById(id).getBoundingClientRect(); return { x: r.x, y: r.y, r: r.right, b: r.bottom }; };
-  const a = g('freeCard'), b = g('hintBar'), c = g('topRight');
-  const overlap = (p, q) => !(p.r <= q.x || q.r <= p.x || p.b <= q.y || q.b <= p.y);
+const M = bindPage(mpage);
+const mStart = await mpage.evaluate(() => {
+  const ov = document.getElementById('overlayStart');
   return {
-    freeVisible: getComputedStyle(document.getElementById('freeCard')).display !== 'none',
-    overlapHint: overlap(a, b),
-    overlapTop: overlap(a, c),
-    hintBelow: b.y >= a.b,
-    overflow: document.documentElement.scrollWidth > window.innerWidth + 1
+    overflow: document.documentElement.scrollWidth <= window.innerWidth + 1,
+    fits: ov.scrollHeight <= window.innerHeight + 2,
+    cards: document.querySelectorAll('.level-card').length,
+    freeRoam: !!document.getElementById('freeRoamBtn'),
+    startBtnVisible: !!document.getElementById('startFreeBtn') && document.getElementById('startFreeBtn').offsetParent !== null
   };
 });
-check('手机竖屏自由岛清单不压提示条/状态栏', fport.freeVisible && !fport.overlapHint && !fport.overlapTop && fport.hintBelow && !fport.overflow, JSON.stringify(fport));
+check('竖屏开始界面不溢出、一屏放下、无三关卡', mStart.overflow && mStart.fits && mStart.cards === 0 && !mStart.freeRoam && mStart.startBtnVisible, JSON.stringify(mStart));
+await mpage.locator('#startFreeBtn').tap();
+await M.waitFor(async () => (await M.state()).phase === 'playing', 6000, '竖屏进入自由岛');
+await sleep(900);
+const mFree = await mpage.evaluate(() => ({
+  freeVisible: getComputedStyle(document.getElementById('freeCard')).display !== 'none',
+  items: document.querySelectorAll('#freeCard .fc-item').length,
+  hudVisible: getComputedStyle(document.getElementById('hud')).display !== 'none',
+  orientationLabel: document.getElementById('orientLabel').textContent
+}));
+check('竖屏进入后 HUD / 小岛小事清单显示', mFree.freeVisible && mFree.hudVisible && mFree.items === 6, JSON.stringify(mFree));
+const mRects = await rectsOf(mpage, ['freeCard', 'topRight', 'hintBar', 'stickyBar', 'actions', 'orientBtn']);
+const mPairs = overlapPairs(mRects);
+const mSmall = await smallButtons(mpage, '#hud button, #orientBtn');
+const mOverflow = await mpage.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
+check('竖屏 HUD 各块不重叠（含 orientBtn）', mPairs.length === 0, mPairs.join(', ') || 'ok');
+check('竖屏按钮都 ≥ 44px（含 orientBtn）', mSmall.length === 0, mSmall.join(', ') || 'ok');
+check('竖屏页面不横向溢出', !mOverflow);
+const mPort = await mpage.evaluate(() => {
+  const g = (id) => { const r = document.getElementById(id).getBoundingClientRect(); return { x: r.x, y: r.y, r: r.right, b: r.bottom, w: r.width, h: r.height }; };
+  const a = g('freeCard'), b = g('hintBar'), c = g('topRight');
+  const overlap = (p, q) => !(p.r <= q.x || q.r <= p.x || p.b <= q.y || q.b <= p.y);
+  return { overlapHint: overlap(a, b), overlapTop: overlap(a, c), hintBelow: b.y >= a.b, collectBtn: g('collectBtn') };
+});
+check('竖屏 #freeCard 不压提示条/状态栏，且提示条在清单下方',
+  !mPort.overlapHint && !mPort.overlapTop && mPort.hintBelow, JSON.stringify(mPort));
+check('竖屏 #collectBtn ≥ 44px', mPort.collectBtn.w >= 44 && mPort.collectBtn.h >= 44, Math.round(mPort.collectBtn.w) + 'x' + Math.round(mPort.collectBtn.h));
+
+// 触摸点地走
+const mp0 = await M.state().then((q) => q.pos);
+const mscr = await mpage.evaluate(() => {
+  const st = window.__sticky.getState();
+  const sp = window.SF.FREE.spawn;
+  const fx = -Math.sin(sp.face), fz = -Math.cos(sp.face);
+  const l = window.__sticky.worldToScreen(st.pos.x + fx * 2.4, 0.02, st.pos.z + fz * 2.4);
+  return window.__sticky.logicalToClient(l.x, l.y);
+});
+await mpage.touchscreen.tap(mscr.x, mscr.y);
+const mWalked = await M.waitFor(async () => {
+  const q = await M.state();
+  return Math.hypot(q.pos.x - mp0.x, q.pos.z - mp0.z) > 0.35;
+}, 8000, '手机触摸点地能移动');
+const mp1 = (await M.state()).pos;
+check('竖屏触摸点地能移动', mWalked, '移动 ' + Math.hypot(mp1.x - mp0.x, mp1.z - mp0.z).toFixed(2) + 'm');
+
+// 图鉴面板：不溢出一屏（可滚动或一屏放下），且能关
+await mpage.locator('#collectBtn').tap();
+const mColOpen = await M.waitFor(async () => (await M.state()).collectOpen === true, 4000, '竖屏打开图鉴');
+const mCol = await mpage.evaluate(() => {
+  const ov = document.getElementById('overlayCollect');
+  const pn = document.querySelector('.collect-panel');
+  const r = pn.getBoundingClientRect();
+  return {
+    visible: getComputedStyle(ov).display !== 'none',
+    panel: { l: Math.round(r.left), r: Math.round(r.right), t: Math.round(r.top), b: Math.round(r.bottom), sw: pn.scrollWidth, cw: pn.clientWidth, sh: pn.scrollHeight, ch: pn.clientHeight },
+    overflowY: getComputedStyle(pn).overflowY,
+    crops: document.querySelectorAll('#collectCrops .collect-item').length,
+    fish: document.querySelectorAll('#collectFish .collect-item').length,
+    base: document.getElementById('collectBase').textContent,
+    stats: document.querySelectorAll('#collectStats .collect-item').length,
+    closeSize: (() => { const b = document.getElementById('collectClose').getBoundingClientRect(); return { w: Math.round(b.width), h: Math.round(b.height) }; })()
+  };
+});
+const panelFits = mCol.panel.l >= -1 && mCol.panel.r <= 391 && mCol.panel.t >= -1 && mCol.panel.b <= 845;
+const panelUsable = mCol.panel.sh <= mCol.panel.ch + 2 || mCol.overflowY === 'auto' || mCol.overflowY === 'scroll';
+check('竖屏图鉴面板不溢出视口（一屏放下或可滚动）', mColOpen && mCol.visible && panelFits && panelUsable, JSON.stringify(mCol.panel) + ' overflowY=' + mCol.overflowY);
+check('竖屏图鉴内容齐全、关闭按钮可点', mCol.crops === 3 && mCol.fish === 4 && mCol.base.includes('秘密基地') && mCol.stats === 4 && mCol.closeSize.h >= 44, JSON.stringify({ crops: mCol.crops, fish: mCol.fish, stats: mCol.stats, close: mCol.closeSize }));
+if (mColOpen) await mpage.locator('#collectClose').tap();
+else await M.call('closeCollect');
+const mColClosed = await M.waitFor(async () => {
+  const q = await M.state();
+  return q.collectOpen === false && q.paused === false;
+}, 4000, '竖屏关闭图鉴');
+check('竖屏图鉴能关上并恢复游戏', mColOpen && mColClosed && await mpage.locator('#overlayCollect').isHidden());
 await mctx.close();
 
-console.log('\n== 7. 手机横屏 844×390 布局/摇杆 ==');
+// ============================================================
+// 手机横屏 844×390
+// ============================================================
+console.log('\n== 7. 手机横屏 844×390：开始界面 / HUD / 摇杆 / 按住砍 / 看海 / 强制竖屏 ==');
 const lctx = await browser.newContext({ viewport: { width: 844, height: 390 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 });
 const lpage = await lctx.newPage();
 const lerrors = [];
-lpage.on('pageerror', (e) => lerrors.push(e.message));
+watchErrors(lpage, lerrors, 'l:');
 await lpage.goto(url);
 await lpage.waitForFunction(() => !!window.__sticky && window.__sticky.getState().phase === 'menu', null, { timeout: 15000 });
-const startFit = await lpage.evaluate(() => {
-  const list = document.getElementById('levelList');
-  const cols = getComputedStyle(list).gridTemplateColumns.split(' ').filter(Boolean).length;
+const L = bindPage(lpage);
+const lStart = await lpage.evaluate(() => {
+  const ov = document.getElementById('overlayStart');
   const help = document.querySelector('.help-line').getBoundingClientRect();
   return {
-    overflow: document.documentElement.scrollWidth > window.innerWidth + 1,
+    overflow: document.documentElement.scrollWidth <= window.innerWidth + 1,
+    fits: ov.scrollHeight <= window.innerHeight + 2,
+    helpBottom: help.bottom,
     cards: document.querySelectorAll('.level-card').length,
-    cols,
-    fits: document.getElementById('overlayStart').scrollHeight <= window.innerHeight + 2,
-    helpBottom: help.bottom
+    freeRoam: !!document.getElementById('freeRoamBtn'),
+    startBtnVisible: !!document.getElementById('startFreeBtn') && document.getElementById('startFreeBtn').offsetParent !== null,
+    cls: document.documentElement.className
   };
 });
-check('横屏开始界面不横向溢出', !startFit.overflow);
-check('横屏选关三张卡一行', startFit.cols === 3 && startFit.cards === 3, 'cols=' + startFit.cols);
-check('横屏开始界面一屏放下', startFit.fits && startFit.helpBottom <= 390, 'helpBottom=' + startFit.helpBottom.toFixed(0));
-await lpage.locator('.level-card').nth(0).tap();
-await lpage.waitForFunction(() => window.__sticky.getState().phase === 'playing', null, { timeout: 5000 });
-await lpage.waitForTimeout(600);
-const lstate0 = await lpage.evaluate(() => window.__sticky.getState());
+check('横屏开始界面不横向溢出、一屏放下（无三关卡）', lStart.overflow && lStart.fits && lStart.helpBottom <= 390 && lStart.cards === 0 && !lStart.freeRoam && lStart.startBtnVisible, JSON.stringify(lStart));
+check('横屏手机自动用横屏布局', lStart.cls.includes('sf-landscape') && !lStart.cls.includes('sf-rot'), lStart.cls);
+await lpage.locator('#startFreeBtn').tap();
+await L.waitFor(async () => (await L.state()).phase === 'playing', 6000, '横屏进入自由岛');
+await sleep(900);
+const lstate0 = await L.state();
 check('横屏手机默认镜头按手机拉远 8.2', Math.abs(lstate0.cam.dist - 8.2) < 0.01, 'dist=' + lstate0.cam.dist);
-const llayout = await lpage.evaluate(() => {
-  const ids = ['questCard', 'topRight', 'hintBar', 'stickyBar', 'actions', 'joy'];
-  const rects = {};
-  ids.forEach((id) => {
-    const r = document.getElementById(id).getBoundingClientRect();
-    rects[id] = { x: r.x, y: r.y, w: r.width, h: r.height, r: r.right, b: r.bottom };
-  });
-  function overlap(a, b) {
-    return !(a.r <= b.x || b.r <= a.x || a.b <= b.y || b.b <= a.y);
-  }
-  const pairs = [];
-  for (let i = 0; i < ids.length; i++) for (let j = i + 1; j < ids.length; j++) {
-    if (overlap(rects[ids[i]], rects[ids[j]])) pairs.push(ids[i] + '×' + ids[j]);
-  }
-  const small = [];
-  document.querySelectorAll('#hud button').forEach((b) => {
-    const r = b.getBoundingClientRect();
-    if (r.width < 44 || r.height < 44) small.push(b.id + ':' + Math.round(r.width) + 'x' + Math.round(r.height));
-  });
-  const joyEl = document.getElementById('joy');
-  const joyVisible = getComputedStyle(joyEl).display !== 'none' && rects.joy.w >= 88 && rects.joy.h >= 88;
-  return { pairs, small, overflow: document.documentElement.scrollWidth > window.innerWidth + 1, joyVisible, rects };
-});
-check('横屏 HUD 各块不重叠', llayout.pairs.length === 0, llayout.pairs.join(', ') || 'ok');
-check('横屏按钮都 ≥ 44px', llayout.small.length === 0, llayout.small.join(', ') || 'ok');
-check('横屏页面不横向溢出', !llayout.overflow);
-check('横屏出现走路摇杆', llayout.joyVisible);
-const jr = llayout.rects.joy;
-const jx = jr.x + jr.w / 2;
-const jy = jr.y + jr.h / 2;
-const lp0 = await lpage.evaluate(() => window.__sticky.getState().pos);
+const lRects = await rectsOf(lpage, ['freeCard', 'topRight', 'hintBar', 'stickyBar', 'actions', 'joy', 'orientBtn']);
+const lPairs = overlapPairs(lRects);
+const lSmall = await smallButtons(lpage, '#hud button, #orientBtn');
+const lOverflow = await lpage.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
+check('横屏 HUD 各块不重叠（含 orientBtn）', lPairs.length === 0, lPairs.join(', ') || 'ok');
+check('横屏按钮都 ≥ 44px（含 orientBtn）', lSmall.length === 0, lSmall.join(', ') || 'ok');
+check('横屏页面不横向溢出', !lOverflow);
+check('横屏出现走路摇杆（≥88px）', lRects.joy && lRects.joy.display !== 'none' && lRects.joy.w >= 88 && lRects.joy.h >= 88, lRects.joy ? Math.round(lRects.joy.w) + 'x' + Math.round(lRects.joy.h) : 'none');
+check('横屏小岛小事清单显示、提示条在顶部', lRects.freeCard && lRects.freeCard.display !== 'none' && lRects.hintBar.y < 20, 'hintTop=' + (lRects.hintBar ? lRects.hintBar.y.toFixed(0) : '?'));
+
+// 摇杆：推上去能走路，松手回中
+const jr = lRects.joy;
+const jx = jr.x + jr.w / 2, jy = jr.y + jr.h / 2;
+const lp0 = (await L.state()).pos;
 await lpage.mouse.move(jx, jy);
 await lpage.mouse.down();
 await lpage.mouse.move(jx, jy - 24, { steps: 4 });
-await lpage.waitForTimeout(1200);
-const midJoy = await lpage.evaluate(() => window.__sticky.getState());
+const jWalk = await L.waitFor(async () => {
+  const q = await L.state();
+  return q.joy.on === true && Math.hypot(q.pos.x - lp0.x, q.pos.z - lp0.z) > 0.35;
+}, 8000, '摇杆往上推能走路');
+const midJoy = await L.state();
 await lpage.mouse.up();
-await lpage.waitForTimeout(180);
-const afterJoy = await lpage.evaluate(() => window.__sticky.getState());
-const jmoved = Math.hypot(afterJoy.pos.x - lp0.x, afterJoy.pos.z - lp0.z);
-check('摇杆往上推能走路', jmoved > 0.3 && midJoy.joy.on === true, '移动 ' + jmoved.toFixed(2) + 'm joy=' + JSON.stringify(midJoy.joy));
-check('松手摇杆自动回中', afterJoy.joy.on === false && afterJoy.joy.x === 0 && afterJoy.joy.y === 0);
-await lpage.evaluate(() => window.__sticky.backToMenu());
-await sleep(200);
-await lpage.locator('#freeRoamBtn').tap();
-await lpage.waitForFunction(() => window.__sticky.getState().phase === 'playing' && window.__sticky.getState().free, null, { timeout: 5000 });
-await lpage.waitForTimeout(300);
-const lfree = await lpage.evaluate(() => {
-  const ids = ['topRight', 'hintBar', 'stickyBar', 'actions', 'joy', 'freeCard'];
-  const rects = {};
-  ids.forEach((id) => {
-    const r = document.getElementById(id).getBoundingClientRect();
-    rects[id] = { x: r.x, y: r.y, r: r.right, b: r.bottom };
-  });
-  function overlap(a, b) { return !(a.r <= b.x || b.r <= a.x || a.b <= b.y || b.b <= a.y); }
-  const pairs = [];
-  for (let i = 0; i < ids.length; i++) for (let j = i + 1; j < ids.length; j++) {
-    if (overlap(rects[ids[i]], rects[ids[j]])) pairs.push(ids[i] + '×' + ids[j]);
-  }
-  return {
-    questHidden: getComputedStyle(document.getElementById('questCard')).display === 'none',
-    freeVisible: getComputedStyle(document.getElementById('freeCard')).display !== 'none',
-    hintTop: rects.hintBar.y,
-    pairs
-  };
-});
-check('横屏自由岛任务卡隐藏、清单显示、提示条在顶部', lfree.questHidden && lfree.freeVisible && lfree.hintTop < 20, 'hintTop=' + lfree.hintTop.toFixed(0));
-check('横屏自由岛 HUD 不重叠', lfree.pairs.length === 0, lfree.pairs.join(', ') || 'ok');
+const jBack = await L.waitFor(async () => {
+  const q = await L.state();
+  return q.joy.on === false && q.joy.x === 0 && q.joy.y === 0;
+}, 3000, '松手摇杆回中');
+const afterJoy = await L.state();
+check('摇杆往上推能走路', jWalk && midJoy.joy.on === true, '移动 ' + Math.hypot(afterJoy.pos.x - lp0.x, afterJoy.pos.z - lp0.z).toFixed(2) + 'm joy=' + JSON.stringify(midJoy.joy));
+check('松手摇杆自动回中', jBack && afterJoy.joy.on === false && afterJoy.joy.x === 0 && afterJoy.joy.y === 0, JSON.stringify(afterJoy.joy));
+
 // 手机横屏：按住【砍】连劈（一次按住，不用连点）
 const freeLv2 = await lpage.evaluate(() => window.SF.FREE);
 await lpage.evaluate(({ x, z }) => window.__sticky.teleport(x, z), { x: freeLv2.axe.x + 0.4, z: freeLv2.axe.z });
 await lpage.locator('#actBtn').tap();
-await lpage.waitForFunction(() => window.__sticky.getState().held === 'axe', null, { timeout: 4000 });
-const ft = freeLv2.trees[0];
-await lpage.evaluate(({ x, z }) => window.__sticky.teleport(x, z), { x: ft.x - 0.65, z: ft.z });
-await sleep(150);
+const lGotAxe = await L.waitFor(async () => (await L.state()).held === 'axe', 6000, '横屏拿斧子');
+check('横屏点【拿】能捡起斧子', lGotAxe);
+const lTree = freeLv2.trees[0];
+await lpage.evaluate(({ x, z }) => window.__sticky.teleport(x, z), { x: lTree.x - 0.65, z: lTree.z });
+await sleep(200);
 const abox = await lpage.locator('#actBtn').boundingBox();
 await lpage.mouse.move(abox.x + abox.width / 2, abox.y + abox.height / 2);
 await lpage.mouse.down();
-const heldChop = await waitFor(async () => (await lpage.evaluate(() => window.__sticky.getState())).wood >= 2, 15000, '按住砍连劈');
+const heldChop = await L.waitFor(async () => {
+  const q = await L.state();
+  return q.freeTasks.chop === true && q.wood >= 2;
+}, 25000, '按住【砍】连劈到树倒+木头 2');
 await lpage.mouse.up();
-check('横屏按住【砍】能连劈', heldChop, 'wood=' + (await lpage.evaluate(() => window.__sticky.getState())).wood);
+const lChopSt = await L.state();
+check('横屏按住【砍】能连劈（不松手砍倒树 + 木头 2）', heldChop && lChopSt.freeTasks.chop === true && lChopSt.wood >= 2, 'wood=' + lChopSt.wood + ' tasks=' + JSON.stringify(lChopSt.freeTasks));
+await L.waitFor(async () => (await L.state()).swinging === false, 4000, '松手后收势');
+
 // 看海：收起操作 HUD，点屏幕起身
 const fspots = await lpage.evaluate(() => window.__sticky.freeSpots());
 await lpage.evaluate(({ x, z }) => window.__sticky.teleport(x, z), { x: fspots.pier.x - fspots.pier.dirx * 3, z: fspots.pier.z - fspots.pier.dirz * 3 });
-await lpage.waitForFunction(() => window.__sticky.getState().interact === 'pier', null, { timeout: 4000 });
+await L.waitFor(async () => (await L.state()).interact === 'pier', 5000, '横屏栈桥互动');
 await lpage.locator('#hintBar').tap();
-await lpage.waitForFunction(() => window.__sticky.getState().cinema === true, null, { timeout: 4000 });
-const cinemaHudHidden2 = await waitFor(async () => {
-  const ui = await lpage.evaluate(() => ({
+await L.waitFor(async () => (await L.state()).cinema === true, 5000, '横屏看海');
+const cinemaHudHidden2 = await L.waitFor(() => lpage.evaluate(() => {
+  const ui = {
     cls: document.body.classList.contains('cinema-mode'),
     act: getComputedStyle(document.getElementById('actions')).opacity,
-    joy: getComputedStyle(document.getElementById('joy')).pointerEvents
-  }));
-  return ui.cls && ui.act === '0' && ui.joy === 'none';
-}, 2500, '横屏看海收起操作 HUD');
-check('横屏看海收起操作 HUD', cinemaHudHidden2);
+    joy: getComputedStyle(document.getElementById('joy')).pointerEvents,
+    free: getComputedStyle(document.getElementById('freeCard')).opacity
+  };
+  return ui.cls && ui.act === '0' && ui.joy === 'none' && ui.free === '0';
+}), 5000, '横屏看海收起操作 HUD');
+check('横屏看海收起操作 HUD（含清单/摇杆）', cinemaHudHidden2);
 await lpage.touchscreen.tap(422, 200);
-const cinemaTapOff = await waitFor(async () => (await lpage.evaluate(() => window.__sticky.getState())).cinema === false, 3000, '点屏幕起身');
+const cinemaTapOff = await L.waitFor(async () => (await L.state()).cinema === false, 4000, '横屏点屏幕起身');
 check('横屏看海点屏幕起身', cinemaTapOff);
-await lpage.screenshot({ path: path.join(root, '..', '..', 'tmp', 'sticky-landscape.png') });
+
 // 物理横屏：按钮可强制切竖屏（整页反向旋转）
 const lrot0 = await lpage.evaluate(() => ({
   cls: document.documentElement.className,
@@ -685,22 +1131,27 @@ const lrot0 = await lpage.evaluate(() => ({
 }));
 check('横屏手机自动用横屏布局、按钮提示切竖屏', lrot0.label === '竖屏' && lrot0.cls.includes('sf-landscape') && !lrot0.cls.includes('sf-rot'), lrot0.cls);
 await lpage.locator('#orientBtn').tap();
-await sleep(250);
+await L.waitFor(async () => (await lpage.evaluate(() => window.__sticky.viewInfo())).rot === 'ccw', 3000, '强制竖屏旋转');
 const lrot1 = await lpage.evaluate(() => ({
   v: window.__sticky.viewInfo(),
   cls: document.documentElement.className,
+  label: document.getElementById('orientLabel').textContent,
   transform: getComputedStyle(document.body).transform
 }));
-check('横屏手机点按钮强制竖屏：ccw 旋转 + 竖屏逻辑视口', lrot1.v.rot === 'ccw' && lrot1.v.w === 390 && lrot1.v.h === 844 && !lrot1.v.landscape && lrot1.cls.includes('sf-narrow') && lrot1.transform !== 'none', JSON.stringify(lrot1));
+check('横屏手机点按钮强制竖屏：ccw 旋转 + 竖屏逻辑视口', lrot1.v.rot === 'ccw' && lrot1.v.w === 390 && lrot1.v.h === 844 && !lrot1.v.landscape && lrot1.cls.includes('sf-narrow') && lrot1.transform !== 'none' && lrot1.label === '横屏', JSON.stringify(lrot1));
 await lctx.close();
 
-console.log('\n== 8. 手机竖屏 → 按钮强制横屏（整页旋转）==');
+// ============================================================
+// 手机竖屏 → 按钮强制横屏（整页旋转）
+// ============================================================
+console.log('\n== 8. 手机竖屏 → 按钮强制横屏（cw 旋转 844×390）==');
 const octx = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 });
 const opage = await octx.newPage();
 const oerrors = [];
-opage.on('pageerror', (e) => oerrors.push(e.message));
+watchErrors(opage, oerrors, 'o:');
 await opage.goto(url);
 await opage.waitForFunction(() => !!window.__sticky && window.__sticky.getState().phase === 'menu', null, { timeout: 15000 });
+const O = bindPage(opage);
 const oinfo = () => opage.evaluate(() => ({
   cls: document.documentElement.className,
   v: window.__sticky.viewInfo(),
@@ -711,83 +1162,95 @@ const oinfo = () => opage.evaluate(() => ({
 const o0 = await oinfo();
 check('竖屏手机自动用竖屏布局，出现横竖屏切换按钮', o0.btnVisible && !o0.v.landscape && o0.v.rot === '' && o0.label === '横屏' && o0.cls.includes('sf-narrow'), JSON.stringify(o0));
 await opage.locator('#orientBtn').tap();
-await sleep(250);
+await O.waitFor(async () => (await opage.evaluate(() => window.__sticky.viewInfo())).rot === 'cw', 3000, '强制横屏旋转');
 const o1 = await oinfo();
 check('点按钮强制横屏：整页旋转、逻辑视口 844×390', o1.v.landscape && o1.v.rot === 'cw' && o1.v.w === 844 && o1.v.h === 390 && o1.transform !== 'none' && o1.label === '竖屏', JSON.stringify(o1));
-await opage.locator('.level-card').nth(0).tap();
-await opage.waitForFunction(() => window.__sticky.getState().phase === 'playing', null, { timeout: 5000 });
-await sleep(400);
+await opage.locator('#startFreeBtn').tap();
+await O.waitFor(async () => (await O.state()).phase === 'playing', 6000, '强制横屏后进入自由岛');
+await sleep(900);
 const olayout = await opage.evaluate(() => {
   const vi = window.__sticky.viewInfo();
-  const ids = ['questCard', 'topRight', 'hintBar', 'stickyBar', 'actions', 'joy', 'orientBtn'];
+  const ids = ['freeCard', 'topRight', 'hintBar', 'stickyBar', 'actions', 'joy', 'orientBtn'];
   const rects = {};
   ids.forEach((id) => {
     const r = document.getElementById(id).getBoundingClientRect();
     // cw 旋转：物理 (x, y) = (pw - 逻辑y, 逻辑x)，反算逻辑矩形
-    rects[id] = { x: r.y, y: vi.pw - r.right, r: r.bottom, b: vi.pw - r.x };
+    rects[id] = { x: r.y, y: vi.pw - r.right, r: r.bottom, b: vi.pw - r.x, w: r.width, h: r.height, display: getComputedStyle(document.getElementById(id)).display };
   });
-  function overlap(a, b) { return !(a.r <= b.x || b.r <= a.x || a.b <= b.y || b.b <= a.y); }
-  const pairs = [];
-  for (let i = 0; i < ids.length; i++) for (let j = i + 1; j < ids.length; j++) {
-    if (overlap(rects[ids[i]], rects[ids[j]])) pairs.push(ids[i] + '×' + ids[j]);
-  }
+  return { rects, joyVisible: getComputedStyle(document.getElementById('joy')).display !== 'none', camDist: window.__sticky.getState().cam.dist };
+});
+const oPairs = overlapPairs(olayout.rects);
+const oSmall = await opage.evaluate(() => {
   const small = [];
   document.querySelectorAll('#hud button, #orientBtn').forEach((b) => {
     const r = b.getBoundingClientRect();
-    if (Math.min(r.width, r.height) < 44) small.push(b.id + ':' + Math.round(r.width) + 'x' + Math.round(r.height));
+    if (Math.min(r.width, r.height) < 44) small.push((b.id || b.tagName) + ':' + Math.round(r.width) + 'x' + Math.round(r.height));
   });
-  return {
-    pairs, small,
-    joyVisible: getComputedStyle(document.getElementById('joy')).display !== 'none',
-    camDist: window.__sticky.getState().cam.dist
-  };
+  return small;
 });
-check('强制横屏后横屏 HUD 各块不重叠', olayout.pairs.length === 0, olayout.pairs.join(', ') || 'ok');
-check('强制横屏后按钮尺寸 ≥ 44px', olayout.small.length === 0, olayout.small.join(', ') || 'ok');
-check('强制横屏后摇杆出现、镜头按手机拉远', olayout.joyVisible && Math.abs(olayout.camDist - 8.2) < 0.01, 'dist=' + olayout.camDist);
-const op0 = await opage.evaluate(() => window.__sticky.getState().pos);
+check('强制横屏后横屏 HUD 各块不重叠', oPairs.length === 0, oPairs.join(', ') || 'ok');
+check('强制横屏后按钮尺寸 ≥ 44px', oSmall.length === 0, oSmall.join(', ') || 'ok');
+check('强制横屏后摇杆出现、镜头按手机拉远 8.2', olayout.joyVisible && Math.abs(olayout.camDist - 8.2) < 0.01, 'dist=' + olayout.camDist);
+
+// 强制横屏下点地走路坐标换算
+const op0 = (await O.state()).pos;
 const oscr = await opage.evaluate(() => {
   const st = window.__sticky.getState();
-  const lv = window.SF.LEVELS[st.level - 1];
-  const fx = -Math.sin(lv.spawn.face), fz = -Math.cos(lv.spawn.face);
+  const sp = window.SF.FREE.spawn;
+  const fx = -Math.sin(sp.face), fz = -Math.cos(sp.face);
   const l = window.__sticky.worldToScreen(st.pos.x + fx * 2.4, 0.02, st.pos.z + fz * 2.4);
   return window.__sticky.logicalToClient(l.x, l.y);
 });
 await opage.touchscreen.tap(oscr.x, oscr.y);
-await sleep(1800);
-const op1 = await opage.evaluate(() => window.__sticky.getState().pos);
-check('强制横屏后点地走路坐标换算正确', Math.hypot(op1.x - op0.x, op1.z - op0.z) > 0.3, '移动 ' + Math.hypot(op1.x - op0.x, op1.z - op0.z).toFixed(2) + 'm');
+const oWalked = await O.waitFor(async () => {
+  const q = await O.state();
+  return Math.hypot(q.pos.x - op0.x, q.pos.z - op0.z) > 0.35;
+}, 8000, '强制横屏后点地走路');
+const op1 = (await O.state()).pos;
+check('强制横屏后点地走路坐标换算正确', oWalked, '移动 ' + Math.hypot(op1.x - op0.x, op1.z - op0.z).toFixed(2) + 'm');
+
+// 强制横屏下摇杆方向换算（cw 下「逻辑往上推」= 物理往右拖）
 const ojit = await opage.locator('#joy').boundingBox();
-const ojx = ojit.x + ojit.width / 2;
-const ojy = ojit.y + ojit.height / 2;
-const op2 = await opage.evaluate(() => window.__sticky.getState().pos);
+const ojx = ojit.x + ojit.width / 2, ojy = ojit.y + ojit.height / 2;
+const op2 = (await O.state()).pos;
 await opage.mouse.move(ojx, ojy);
 await opage.mouse.down();
-// cw 旋转下「逻辑往上推」= 物理往右拖
 await opage.mouse.move(ojx + 24, ojy, { steps: 4 });
-await sleep(1000);
-const omid = await opage.evaluate(() => window.__sticky.getState());
+const oJWalk = await O.waitFor(async () => {
+  const q = await O.state();
+  return q.joy.on === true && Math.hypot(q.pos.x - op2.x, q.pos.z - op2.z) > 0.35;
+}, 8000, '强制横屏后摇杆走路');
+const omid = await O.state();
 await opage.mouse.up();
-await sleep(180);
-const oafter = await opage.evaluate(() => window.__sticky.getState());
-check('强制横屏后摇杆方向换算正确', omid.joy.on === true && omid.joy.y < -0.3 && Math.hypot(oafter.pos.x - op2.x, oafter.pos.z - op2.z) > 0.3, JSON.stringify(omid.joy) + ' 移动 ' + Math.hypot(oafter.pos.x - op2.x, oafter.pos.z - op2.z).toFixed(2) + 'm');
+await O.waitFor(async () => {
+  const q = await O.state();
+  return q.joy.on === false && q.joy.x === 0 && q.joy.y === 0;
+}, 3000, '强制横屏松手回中');
+const oafter = await O.state();
+check('强制横屏后摇杆方向换算正确', oJWalk && omid.joy.on === true && omid.joy.y < -0.3 && Math.hypot(oafter.pos.x - op2.x, oafter.pos.z - op2.z) > 0.35, JSON.stringify(omid.joy) + ' 移动 ' + Math.hypot(oafter.pos.x - op2.x, oafter.pos.z - op2.z).toFixed(2) + 'm');
+
+// 切回竖屏
 await opage.locator('#orientBtn').tap();
-await sleep(250);
+await O.waitFor(async () => (await opage.evaluate(() => window.__sticky.viewInfo())).rot === '', 3000, '切回竖屏');
 const o2 = await oinfo();
 check('点按钮切回竖屏：取消旋转', !o2.v.landscape && o2.v.rot === '' && o2.transform === 'none' && o2.label === '横屏', JSON.stringify(o2));
 await opage.locator('#orientBtn').tap();
-await sleep(250);
+await O.waitFor(async () => (await opage.evaluate(() => window.__sticky.viewInfo())).rot === 'cw', 3000, '再切强制横屏');
 await opage.reload();
 await opage.waitForFunction(() => !!window.__sticky && window.__sticky.getState().phase === 'menu', null, { timeout: 15000 });
 const o3 = await oinfo();
-check('强制横屏的选择刷新后仍保留', o3.v.landscape && o3.v.rot === 'cw' && o3.v.w === 844 && o3.v.h === 390, JSON.stringify(o3));
+check('强制横屏的选择刷新后仍保留', o3.v.landscape && o3.v.rot === 'cw' && o3.v.w === 844 && o3.v.h === 390 && o3.cls.includes('sf-rot-cw'), JSON.stringify(o3));
 await octx.close();
 
-check('桌面/手机均无页面错误', errors.length === 0 && merrors.length === 0 && lerrors.length === 0 && oerrors.length === 0, errors.concat(merrors, lerrors, oerrors).slice(0, 3).join(' | '));
+// ============================================================
+// 收尾：页面无错误
+// ============================================================
+const allErrors = errors.concat(merrors, lerrors, oerrors);
+check('桌面 / 手机页面均无页面错误', allErrors.length === 0, allErrors.slice(0, 4).join(' | ') || '0 errors');
 
 console.log('\n结果: ' + pass + ' passed, ' + fail + ' failed');
 await browser.close();
 if (fail > 0) {
-  console.log('errors: ' + JSON.stringify(errors.concat(merrors), null, 1));
+  console.log('errors: ' + JSON.stringify(allErrors, null, 1));
   process.exit(1);
 }

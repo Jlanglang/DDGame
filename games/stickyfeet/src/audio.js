@@ -163,6 +163,10 @@
     },
     locked: function () {
       tone({ freq: 190, freqEnd: 120, dur: 0.14, gain: 0.06, type: 'square' });
+    },
+    plane: function () {
+      tone({ freq: 130, freqEnd: 105, dur: 0.9, gain: 0.05, type: 'sawtooth', filter: 'lowpass' });
+      tone({ freq: 118, freqEnd: 96, dur: 0.7, gain: 0.035, type: 'triangle', when: 0.35 });
     }
   };
 

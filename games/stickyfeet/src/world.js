@@ -100,6 +100,52 @@
     return tex;
   };
 
+  // ---- duang：弹性 squash-stretch 反馈（纯视觉，不改坐标/碰撞/拾取/事件）----
+  // 每个受击物件存一个 { p, v }：p > 0 压扁（Y 缩、XZ 鼓），p < 0 回弹拉长。
+  // 弹簧 + 阻尼逐帧衰减；单帧步长封顶，低帧率也稳定，最终归零不漂移。
+  var DUANG_SPRING = 220;      // 弹簧刚度（回弹快慢）
+  var DUANG_DAMP = 10;         // 阻尼（约 0.34 阻尼比：过冲约 30% 再收回）
+  var DUANG_MAX_DT = 1 / 30;   // 单帧积分步长上限（低帧率不抖）
+  var DUANG_REST = 0.002;      // 静止阈值：|p|、|v| 都低于它即归零
+  var DUANG_SQUASH_Y = 0.55;   // 最大压扁时 Y 方向收缩比例（×p）
+  var DUANG_BULGE_XZ = 0.35;   // 最大压扁时 XZ 方向鼓出比例（×p）
+  var DUANG_BRUSH_R = 0.72;    // 花草/灌木被蹭到的感应半径
+  var DUANG_BRUSH_COOL = 0.9;  // 同一株花草再次被蹭的最短间隔（秒）
+  var DUANG_AMP = {
+    sign: 0.7,       // 路牌被路过蹭到
+    horse: 0.6,      // 摇摇马被摇
+    cat: 0.6,        // 猫被摸
+    tree: 0.55,      // 树被砍中
+    treeFall: 0.75,  // 树被砍倒
+    mushroom: 0.6,   // 蘑菇被踩
+    campfire: 0.5,   // 篝火被戳旺 / 点灯
+    brush: 0.42,     // 花草/灌木被蹭
+    axe: 0.5         // 斧子落地
+  };
+
+  function duangKick(s, amp) {
+    if (!s) return;
+    // 连续触发取更强的那次；如果正在回弹（p<0），重新压扁
+    if (amp > s.p) s.p = amp;
+    s.v = 0;
+  }
+
+  function duangStep(s, dt) {
+    if (!s || (s.p === 0 && s.v === 0)) return 0;
+    var h = Math.max(0, Math.min(dt, DUANG_MAX_DT));
+    if (h <= 0) return s.p;
+    s.v -= (DUANG_SPRING * s.p + DUANG_DAMP * s.v) * h;
+    s.p += s.v * h;
+    if (s.p > 1) s.p = 1; else if (s.p < -1) s.p = -1;
+    if (Math.abs(s.p) < DUANG_REST && Math.abs(s.v) < DUANG_REST * 12) { s.p = 0; s.v = 0; }
+    return s.p;
+  }
+
+  function duangScale(obj, base, p) {
+    var xz = base * (1 + p * DUANG_BULGE_XZ);
+    obj.scale.set(xz, base * (1 - p * DUANG_SQUASH_Y), xz);
+  }
+
   SF.createWorld = function (scene, level) {
     var root = new THREE.Group();
     root.name = 'world-' + level.id;
@@ -138,6 +184,16 @@
     var mushrooms = [];
     var campfirePos = null;
     var campfireBoost = 0;
+    // duang 弹性状态：路牌/木马/猫/篝火/斧子各一个；树、蘑菇、花草挂在各自对象上
+    var signDuang = { p: 0, v: 0 };
+    var horseDuang = { p: 0, v: 0 };
+    var catDuang = { p: 0, v: 0 };
+    var campfireDuang = { p: 0, v: 0 };
+    var axeDuang = { p: 0, v: 0 };
+    var brushPrev = false;
+    var brushPrevX = 0;
+    var brushPrevZ = 0;
+    var brushMoving = false;
     var litBoost = 0;
     var embers = [];
     var emberTimer = 0;
@@ -517,7 +573,7 @@
     });
 
     // 远处装饰小岛
-    var seedBase = level.free ? 31 : level.id;
+    var seedBase = 31;
     var rndD = mulberry32(seedBase * 97 + 5);
     [[-30, -23, 5.8], [26, -29, 4.6], [35, 12, 6.4], [-35, 15, 4.8], [3, -41, 5.2], [-6, 38, 5.6]].forEach(function (p) {
       var g = new THREE.Group();
@@ -654,7 +710,8 @@
       root.add(group);
       var rec = {
         kind: 'tree', x: t.x, z: t.z, groundY: gy, hp: 2, maxHp: 2,
-        group: group, alive: true, shake: 0, fall: 0, index: index, foliage: foliage
+        group: group, alive: true, shake: 0, fall: 0, index: index, foliage: foliage,
+        duang: { p: 0, v: 0 }
       };
       trunk.userData.ref = rec;
       foliage.forEach(function (f) { f.userData.ref = rec; });
@@ -729,6 +786,7 @@
       axeState.z = z;
       axeState.groundY = h;
       placeAxeFree();
+      duangKick(axeDuang, DUANG_AMP.axe);
     }
 
     // ---- 星星 ----
@@ -768,18 +826,8 @@
     padRing.rotation.x = -Math.PI / 2;
     padRing.position.y = 0.035;
     campGroup.add(padRing);
-    var readyRing = new THREE.Mesh(
-      new THREE.RingGeometry(1.45, 1.82, 36),
-      track(new THREE.MeshBasicMaterial({ color: 0xffd24a, transparent: true, opacity: 0.85, depthWrite: false, side: THREE.DoubleSide }))
-    );
-    readyRing.rotation.x = -Math.PI / 2;
-    readyRing.position.y = 0.04;
-    readyRing.visible = false;
-    root.add(readyRing);
-    readyRing.position.set(camp.x, camp.groundY + 0.04, camp.z);
     // 四根木桩 + 木牌 + 小木堆
     var postMat = track(new THREE.MeshLambertMaterial({ color: 0xc4956a }));
-    var campPosts = [];
     [[-0.85, -0.5], [0.85, -0.5], [-0.85, 0.55], [0.85, 0.55]].forEach(function (p) {
       var post = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.065, 0.5, 8), postMat);
       post.position.set(p[0], 0.25, p[1]);
@@ -787,7 +835,6 @@
       post.userData.ref = padRec;
       campGroup.add(post);
       pickList.push(post);
-      campPosts.push(post);
     });
     var signPole = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.05, 0.95, 8), postMat);
     signPole.position.set(-1.55, 0.47, 0.9);
@@ -827,144 +874,6 @@
       halo.position.set(0.86, 1.34, -0.95);
       campGroup.add(pole, arm, cap, lamp, halo);
     })();
-
-    // 建筑（盖好时才出现）
-    var building = null;
-    var beam = null;
-    var smoke = [];
-    function makeHouse() {
-      var g = new THREE.Group();
-      var wallMat = track(new THREE.MeshLambertMaterial({ color: 0xf8ecd2 }));
-      var roofMat = track(new THREE.MeshLambertMaterial({ color: 0xd9684c, flatShading: true }));
-      var doorMat = track(new THREE.MeshLambertMaterial({ color: 0x8a5a3b }));
-      var winMat = track(new THREE.MeshLambertMaterial({ color: 0xffe08a, emissive: 0x6a4a00 }));
-      var bodyM = new THREE.Mesh(new THREE.BoxGeometry(1.9, 1.3, 1.55), wallMat);
-      bodyM.position.y = 0.65;
-      bodyM.castShadow = true;
-      bodyM.receiveShadow = true;
-      var roof = new THREE.Mesh(new THREE.CylinderGeometry(0, 1.72, 1.05, 4), roofMat);
-      roof.position.y = 1.82;
-      roof.rotation.y = Math.PI / 4;
-      roof.castShadow = true;
-      var door = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.82, 0.08), doorMat);
-      door.position.set(-0.2, 0.41, 0.79);
-      var win = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.42, 0.06), winMat);
-      win.position.set(0.5, 0.75, 0.79);
-      var winFrame = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.52, 0.04), doorMat);
-      winFrame.position.set(0.5, 0.75, 0.765);
-      // 背面 / 侧面的窗，保证从结算镜头看过去也有细节
-      var winBackFrame = winFrame.clone();
-      winBackFrame.position.set(-0.35, 0.78, -0.79);
-      var winBack = win.clone();
-      winBack.position.set(-0.35, 0.78, -0.775);
-      var winSideFrame = winFrame.clone();
-      winSideFrame.rotation.y = Math.PI / 2;
-      winSideFrame.position.set(0.965, 0.78, 0.05);
-      var winSide = win.clone();
-      winSide.rotation.y = Math.PI / 2;
-      winSide.position.set(0.95, 0.78, 0.05);
-      var chimney = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.72, 0.32), wallMat);
-      chimney.position.set(0.55, 2.12, -0.3);
-      chimney.castShadow = true;
-      // 窗台花箱 + 门口石阶
-      var flowerBox = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.1, 0.15), M.woodDark);
-      flowerBox.position.set(0.5, 0.44, 0.86);
-      flowerBox.castShadow = true;
-      g.add(flowerBox);
-      var fpMats = [0xff8fa3, 0xffd257, 0xffffff];
-      for (var fpi = 0; fpi < 3; fpi++) {
-        var fpHead = new THREE.Mesh(new THREE.SphereGeometry(0.052, 7, 6), track(new THREE.MeshLambertMaterial({ color: fpMats[fpi] })));
-        fpHead.position.set(0.34 + fpi * 0.16, 0.55, 0.88);
-        g.add(fpHead);
-        var fpLeaf = new THREE.Mesh(new THREE.SphereGeometry(0.042, 6, 5), M.bush);
-        fpLeaf.position.set(0.34 + fpi * 0.16, 0.51, 0.86);
-        fpLeaf.scale.y = 0.7;
-        g.add(fpLeaf);
-      }
-      var doorStep = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.06, 0.28), M.stone);
-      doorStep.position.set(-0.2, 0.03, 0.93);
-      doorStep.receiveShadow = true;
-      g.add(doorStep);
-      // 门把手
-      var knob = new THREE.Mesh(new THREE.SphereGeometry(0.03, 6, 5), M.toyDark);
-      knob.position.set(-0.02, 0.42, 0.84);
-      g.add(knob);
-      g.add(bodyM, roof, door, win, winFrame, winBack, winBackFrame, winSide, winSideFrame, chimney);
-      return g;
-    }
-    function makeLighthouse() {
-      var g = new THREE.Group();
-      var white = track(new THREE.MeshLambertMaterial({ color: 0xfff7ea }));
-      var red = track(new THREE.MeshLambertMaterial({ color: 0xe05a45 }));
-      var dark = track(new THREE.MeshLambertMaterial({ color: 0x5b6a78 }));
-      var lampMat = track(new THREE.MeshBasicMaterial({ color: 0xfff3aa }));
-      var segs = [[1.05, 0.92, 1.2, 0.6], [0.92, 0.8, 1.0, 1.7], [0.8, 0.68, 1.0, 2.7]];
-      segs.forEach(function (s, i) {
-        var m = new THREE.Mesh(new THREE.CylinderGeometry(s[0], s[1], s[2], 16), i % 2 === 0 ? white : red);
-        m.position.y = s[3];
-        m.castShadow = true;
-        m.receiveShadow = true;
-        g.add(m);
-      });
-      var gallery = new THREE.Mesh(new THREE.CylinderGeometry(1.05, 1.05, 0.14, 18), dark);
-      gallery.position.y = 3.3;
-      gallery.castShadow = true;
-      g.add(gallery);
-      var lamp = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, 0.55, 12), lampMat);
-      lamp.position.y = 3.66;
-      g.add(lamp);
-      var roof = new THREE.Mesh(new THREE.ConeGeometry(0.66, 0.62, 16), red);
-      roof.position.y = 4.25;
-      roof.castShadow = true;
-      g.add(roof);
-      var door = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.8, 0.08), dark);
-      door.position.set(0, 0.42, 0.97);
-      g.add(door);
-      var beamMat = track(new THREE.MeshBasicMaterial({ color: 0xfff2a8, transparent: true, opacity: 0.17, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }));
-      var beamGroup = new THREE.Group();
-      var cone1 = new THREE.Mesh(new THREE.ConeGeometry(0.55, 6.5, 18, 1, true), beamMat);
-      cone1.rotation.z = Math.PI / 2;
-      cone1.position.set(-3.4, 0, 0);
-      var cone2 = new THREE.Mesh(new THREE.ConeGeometry(0.55, 6.5, 18, 1, true), beamMat);
-      cone2.rotation.z = -Math.PI / 2;
-      cone2.position.set(3.4, 0, 0);
-      beamGroup.add(cone1, cone2);
-      beamGroup.position.y = 3.66;
-      g.add(beamGroup);
-      beam = beamGroup;
-      return g;
-    }
-    function build() {
-      if (building) return;
-      // 移除木桩/木牌/木堆，只留底座
-      campPosts.forEach(function (p) {
-        var i = pickList.indexOf(p);
-        if (i >= 0) pickList.splice(i, 1);
-        campGroup.remove(p);
-      });
-      var i2 = pickList.indexOf(pad);
-      if (i2 >= 0) pickList.splice(i2, 1);
-      campGroup.remove(signPole, signBoard);
-      var i3 = pickList.indexOf(signPole);
-      if (i3 >= 0) pickList.splice(i3, 1);
-      var i4 = pickList.indexOf(signBoard);
-      if (i4 >= 0) pickList.splice(i4, 1);
-      readyRing.visible = false;
-      building = level.building === 'lighthouse' ? makeLighthouse() : makeHouse();
-      building.position.set(camp.x, camp.groundY, camp.z);
-      building.rotation.y = Math.atan2(level.spawn.x - camp.x, level.spawn.z - camp.z);
-      building.scale.setScalar(0.02);
-      building.userData.grow = 0;
-      root.add(building);
-      if (level.building === 'lighthouse') {
-        for (var i = 0; i < 5; i++) {
-          var sm = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 6), M.cloud);
-          sm.visible = false;
-          root.add(sm);
-          smoke.push({ mesh: sm, life: 0, t: i * 0.1 });
-        }
-      }
-    }
 
     // ---- 装饰（花 / 草 / 石头 / 灌木 / 贝壳 / 栈道 / 路牌 / 摇摇马）----
     var rnd = mulberry32(seedBase * 7919 + 13);
@@ -1335,7 +1244,7 @@
       g.add(glow);
       g.position.set(x, y, z);
       root.add(g);
-      campfire = { f1: f1, f2: f2, f3: f3, glow: glow, phase: rnd() * 6 };
+      campfire = { g: g, f1: f1, f2: f2, f3: f3, glow: glow, phase: rnd() * 6 };
       campfirePos = { x: x, z: z, y: y };
       return g;
     }
@@ -1411,7 +1320,7 @@
           g.position.set(mx, heightAt(mx, mz) + 0.01, mz);
           root.add(g);
           reserved.push({ x: mx, z: mz });
-          mushrooms.push({ g: g, x: mx, z: mz, y: heightAt(mx, mz) + 0.01, base: gs, cool: 0, bump: 0 });
+          mushrooms.push({ g: g, x: mx, z: mz, y: heightAt(mx, mz) + 0.01, base: gs, cool: 0, bump: 0, duang: { p: 0, v: 0 } });
           placed++;
         }
       });
@@ -1435,7 +1344,7 @@
       g.position.set(x, y + 0.01, z);
       g.scale.setScalar(0.8 + rnd() * 0.6);
       root.add(g);
-      sway.push({ obj: g, phase: rnd() * 6.283, amp: 0.06 + rnd() * 0.05, speed: 1.1 + rnd() * 0.7 });
+      sway.push({ obj: g, x: x, y: y, z: z, baseScale: g.scale.x, duang: { p: 0, v: 0 }, cool: 0, phase: rnd() * 6.283, amp: 0.06 + rnd() * 0.05, speed: 1.1 + rnd() * 0.7 });
     }, 0.7, 0.8);
     scatter(Math.round(12 * areaK), function (x, y, z) {
       var rock = new THREE.Mesh(new THREE.DodecahedronGeometry(0.13 + rnd() * 0.16, 0), rnd() < 0.5 ? M.stone : M.stoneDark);
@@ -1456,7 +1365,7 @@
       }
       g.position.set(x, y, z);
       root.add(g);
-      sway.push({ obj: g, phase: rnd() * 6.283, amp: 0.025 + rnd() * 0.02, speed: 0.9 + rnd() * 0.5 });
+      sway.push({ obj: g, x: x, y: y, z: z, baseScale: 1, duang: { p: 0, v: 0 }, cool: 0, phase: rnd() * 6.283, amp: 0.025 + rnd() * 0.02, speed: 0.9 + rnd() * 0.5 });
     }, 1.0, 1.3);
     // 草丛（三片小叶）
     scatter(Math.round(22 * areaK), function (x, y, z) {
@@ -1465,7 +1374,7 @@
         blade.position.set(x + (rnd() - 0.5) * 0.12, y + 0.1, z + (rnd() - 0.5) * 0.12);
         blade.rotation.z = (rnd() - 0.5) * 0.5;
         root.add(blade);
-        sway.push({ obj: blade, baseRotZ: blade.rotation.z, phase: rnd() * 6.283, amp: 0.06 + rnd() * 0.08, speed: 1.3 + rnd() * 0.9 });
+        sway.push({ obj: blade, x: blade.position.x, y: blade.position.y, z: blade.position.z, baseScale: 1, duang: { p: 0, v: 0 }, cool: 0, baseRotZ: blade.rotation.z, phase: rnd() * 6.283, amp: 0.06 + rnd() * 0.08, speed: 1.3 + rnd() * 0.9 });
       }
     }, 0.4, 0.5);
 
@@ -1512,7 +1421,7 @@
       track(new THREE.MeshLambertMaterial({ color: 0x9fd0ff, side: THREE.DoubleSide }))
     ];
     (function makeButterflies() {
-      var want = level.free ? 7 : 4 + Math.min(3, level.id);
+      var want = 7;
       var made = 0;
       for (var tries = 0; tries < want * 12 && made < want; tries++) {
         var d = level.terrain[Math.floor(rnd() * level.terrain.length)];
@@ -1810,11 +1719,38 @@
         c.ang += c.speed * dt;
         c.g.position.set(Math.cos(c.ang) * c.rad, c.y + Math.sin(time * 0.25 + c.ang) * 0.25, Math.sin(c.ang) * c.rad);
       });
-      // 花草风摆
+      // 花草风摆 + 被角色蹭到时的 duang 回弹
+      var brushOn = false, bpx = 0, bpz = 0, bpy = 0;
+      if (state && state.pos) {
+        bpx = state.pos.x;
+        bpz = state.pos.z;
+        bpy = state.feetY === undefined ? 0 : state.feetY;
+        brushMoving = brushPrev && ((bpx - brushPrevX) * (bpx - brushPrevX) + (bpz - brushPrevZ) * (bpz - brushPrevZ)) > 1e-6;
+        brushPrev = true;
+        brushPrevX = bpx;
+        brushPrevZ = bpz;
+        brushOn = brushMoving;
+      } else {
+        brushPrev = false;
+        brushMoving = false;
+      }
       for (var swi = 0; swi < sway.length; swi++) {
         var sw = sway[swi];
         sw.obj.rotation.z = (sw.baseRotZ || 0) + Math.sin(time * sw.speed + sw.phase) * sw.amp;
         sw.obj.rotation.x = Math.sin(time * sw.speed * 0.8 + sw.phase * 1.7) * sw.amp * 0.45;
+        if (sw.cool > 0) sw.cool -= dt;
+        if (brushOn && sw.cool <= 0 && Math.abs(bpy - sw.y) < 0.85) {
+          var bdx = bpx - sw.x;
+          var bdz = bpz - sw.z;
+          if (bdx * bdx + bdz * bdz < DUANG_BRUSH_R * DUANG_BRUSH_R) {
+            sw.cool = DUANG_BRUSH_COOL;
+            duangKick(sw.duang, DUANG_AMP.brush);
+          }
+        }
+        var bd = duangStep(sw.duang, dt);
+        var bsc = sw.baseScale || 1;
+        var bxz = bsc * (1 + bd * DUANG_BULGE_XZ);
+        sw.obj.scale.set(bxz, bsc * (1 - bd * DUANG_SQUASH_Y), bxz);
       }
       // 蝴蝶
       butterflies.forEach(function (bf) {
@@ -1860,6 +1796,7 @@
         campfire.f2.position.y = 0.3 + 0.03 * Math.sin(ft * 1.7);
         campfire.f3.scale.set(1, 0.9 + 0.25 * Math.sin(ft * 1.9 + 0.5), 1);
         campfire.glow.material.opacity = (0.16 + nightNow * 0.44) * (0.85 + 0.15 * Math.sin(ft * 0.7)) + campfireBoost * 0.1 + litBoost * 0.06;
+        duangScale(campfire.g, 1, duangStep(campfireDuang, dt));
       }
       // 猫：尾巴晃 + 呼吸
       if (catTail) catTail.rotation.y = Math.sin(time * 1.5) * 0.45 + Math.sin(time * 2.3 + 1) * 0.15;
@@ -1870,7 +1807,9 @@
           catPet = Math.max(0, catPet - dt);
           catBounce = 1 + Math.sin(catPet * 22) * 0.08 * Math.min(1, catPet * 2);
         }
-        catGroup.scale.set(0.78, 0.78 * (1 + Math.sin(time * 1.8) * 0.012) * catBounce, 0.78);
+        var catD = duangStep(catDuang, dt);
+        var catXZ = 0.78 * (1 + catD * DUANG_BULGE_XZ);
+        catGroup.scale.set(catXZ, 0.78 * (1 - catD * DUANG_SQUASH_Y) * (1 + Math.sin(time * 1.8) * 0.012) * catBounce, catXZ);
         if (catFollow && state && state.pos && state.grounded) {
           var pcat = state.pos;
           var ctx = pcat.x - Math.sin(state.yaw) * 1.0 - Math.cos(state.yaw) * 0.55;
@@ -1913,6 +1852,7 @@
             signCool = 1.4;
             decorCounts.sign++;
             events.push('sign');
+            duangKick(signDuang, DUANG_AMP.sign);
           }
         }
         if (signWobble > 0) {
@@ -1924,6 +1864,7 @@
           signGroup.rotation.z = 0;
           signGroup.rotation.x = 0;
         }
+        duangScale(signGroup, 1, duangStep(signDuang, dt));
       }
       // 小蘑菇：踩到会弹一下
       for (var mi = 0; mi < mushrooms.length; mi++) {
@@ -1936,13 +1877,17 @@
           if (mdx * mdx + mdz * mdz < 0.44 * 0.44) {
             mm.cool = 0.9;
             mm.bump = 0.5;
+            duangKick(mm.duang, DUANG_AMP.mushroom);
             decorCounts.mushroom++;
             events.push('mushroom');
             burstSparkle(mm.x, mm.y + 0.25, mm.z, 3);
           }
         }
         var mb = mm.bump > 0 ? Math.sin(mm.bump * 26) * (mm.bump / 0.5) * 0.35 : 0;
-        mm.g.scale.set(mm.base * (1 + mb), mm.base * (1 - mb * 1.2), mm.base * (1 + mb));
+        var md = duangStep(mm.duang, dt);
+        var mxz = mm.base * (1 + mb) * (1 + md * DUANG_BULGE_XZ);
+        var my = mm.base * (1 - mb * 1.2) * (1 - md * DUANG_SQUASH_Y);
+        mm.g.scale.set(mxz, my, mxz);
       }
       // 萤火虫：入夜出现
       fireflyMat.opacity = nightNow * (0.9 + litBoost * 0.25);
@@ -1969,11 +1914,14 @@
           );
         }
       }
-      // 摇摇马：被摇时前后晃
-      if (horseGroup && horseRock > 0) {
-        horseRock = Math.max(0, horseRock - dt);
-        var hk = Math.min(1, horseRock / 0.5);
-        horseGroup.rotation.z = Math.sin((2.4 - horseRock) * 9.5) * 0.16 * hk;
+      // 摇摇马：被摇时前后晃 + duang 回弹
+      if (horseGroup) {
+        if (horseRock > 0) {
+          horseRock = Math.max(0, horseRock - dt);
+          var hk = Math.min(1, horseRock / 0.5);
+          horseGroup.rotation.z = Math.sin((2.4 - horseRock) * 9.5) * 0.16 * hk;
+        }
+        duangScale(horseGroup, 1, duangStep(horseDuang, dt));
       }
       // 树
       trees.forEach(function (t) {
@@ -1997,9 +1945,11 @@
             fm.position.z = u.bz;
           }
         }
+        duangScale(t.group, 1, duangStep(t.duang, dt));
       });
       // 斧子
       if (!axeState.held) {
+        duangScale(axeGroup, 1.15, duangStep(axeDuang, dt));
         axeGroup.position.y = axeState.groundY + 0.12 + Math.sin(time * 2.4) * 0.035;
         axeRing.position.set(axeState.x, axeState.groundY + 0.04, axeState.z);
         axeRing.material.opacity = 0.65 + 0.25 * Math.sin(time * 3);
@@ -2012,30 +1962,6 @@
         s.halo.rotation.z = time * 0.8;
         s.halo.material.opacity = 0.28 + 0.14 * Math.sin(time * 3 + s.phase);
       });
-      // 建筑
-      if (building && building.userData.grow < 1) {
-        building.userData.grow = Math.min(1, building.userData.grow + dt * 1.6);
-        var g = building.userData.grow;
-        var sc = 1 - Math.pow(1 - g, 3);
-        building.scale.setScalar(Math.max(0.02, sc));
-      }
-      if (beam) beam.rotation.y = time * 0.7;
-      if (smoke.length) {
-        smoke.forEach(function (s) {
-          if (!building || building.userData.grow < 0.8) return;
-          s.life -= dt;
-          if (s.life <= 0) {
-            s.life = 1.6 + Math.random() * 1.2;
-            s.mesh.visible = true;
-            s.mesh.position.set(camp.x + 0.55, camp.groundY + 2.5, camp.z - 0.3);
-          }
-          s.mesh.position.y += dt * 0.5;
-          s.mesh.position.x += dt * 0.18;
-          var k = Math.max(0, Math.min(1, s.life / 1.8));
-          s.mesh.scale.setScalar(0.6 + (1 - k) * 1.6);
-          s.mesh.material = M.cloud;
-        });
-      }
       updateParticles(puffs, dt, 1.6);
       updateParticles(sparkles, dt, 4.2);
       updateParticles(droplets, dt, 7.5);
@@ -2072,6 +1998,7 @@
       if (!tree.alive) return 'dead';
       tree.hp -= 1;
       tree.shake = 0.34;
+      duangKick(tree.duang, tree.hp > 0 ? DUANG_AMP.tree : DUANG_AMP.treeFall);
       burstSparkle(tree.x, tree.groundY + 1.3, tree.z, 4);
       if (tree.hp > 0) return 'hit';
       tree.alive = false;
@@ -2082,9 +2009,10 @@
       return 'fall';
     }
 
-    function setCampReady(on) { readyRing.visible = !!on && !building; }
-
-    function rockHorse() { horseRock = 2.4; }
+    function rockHorse() {
+      horseRock = 2.4;
+      duangKick(horseDuang, DUANG_AMP.horse);
+    }
 
     function setPalette(p) {
       function cset(u, arr) { u.value.setRGB(arr[0], arr[1], arr[2], THREE.SRGBColorSpace); }
@@ -2114,14 +2042,20 @@
     function petCat() {
       catFollow = true;
       catPet = 1.4;
+      duangKick(catDuang, DUANG_AMP.cat);
     }
     function pokeCampfire() {
       if (!campfirePos) return;
       campfireBoost = 1.6;
+      duangKick(campfireDuang, DUANG_AMP.campfire);
       for (var i = 0; i < 5; i++) spawnEmber();
       burstSparkle(campfirePos.x, campfirePos.y + 0.55, campfirePos.z, 5);
     }
-    function setLitBoost(v) { litBoost = v ? 1 : 0; }
+    function setLitBoost(v) {
+      var on = v ? 1 : 0;
+      if (on && !litBoost && campfire) duangKick(campfireDuang, DUANG_AMP.campfire * 0.8);
+      litBoost = on;
+    }
 
     function dispose() {
       scene.remove(root);
@@ -2154,16 +2088,13 @@
       camp: camp,
       pickList: pickList,
       groundMeshes: groundMeshes,
-      buildingRef: function () { return building; },
       placeAxeFree: placeAxeFree,
       layAxeAt: layAxeAt,
       setAxePickable: setAxePickable,
-      setAxeHeld: function (held) { axeState.held = !!held; if (held) { axeRing.visible = false; setAxePickable(false); } },
+      setAxeHeld: function (held) { axeState.held = !!held; if (held) { axeRing.visible = false; setAxePickable(false); axeDuang.p = 0; axeDuang.v = 0; } },
       spawnLog: spawnLog,
       updateLogs: updateLogs,
       damageTree: damageTree,
-      build: build,
-      setCampReady: setCampReady,
       collectStars: collectStars,
       burstDust: burstDust,
       burstSparkle: burstSparkle,

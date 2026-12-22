@@ -57,41 +57,6 @@
 
     /* ---------- HUD ---------- */
     #hud { position: fixed; inset: 0; z-index: 5; pointer-events: none; }
-    #questCard {
-      position: absolute;
-      top: max(12px, env(safe-area-inset-top));
-      left: max(12px, env(safe-area-inset-left));
-      width: 272px;
-      padding: 12px 14px 12px;
-      border-radius: 20px;
-      background: var(--card);
-      box-shadow: var(--shadow);
-      pointer-events: auto;
-      backdrop-filter: blur(6px);
-    }
-    .q-head { display: flex; align-items: baseline; gap: 8px; }
-    #questLevel { font-size: 11px; font-weight: 800; letter-spacing: .1em; color: var(--coral); }
-    #questName { font-size: 17px; font-weight: 900; }
-    #questStep { margin: 5px 0 8px; font-size: 13px; line-height: 1.35; color: var(--ink-soft); min-height: 18px; }
-    .wood-row { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 800; }
-    .wood-ico { width: 18px; height: 10px; border-radius: 5px; background: #b07a46; box-shadow: inset 0 0 0 2px #93633a; flex: none; }
-    #woodBar { margin-top: 6px; height: 7px; border-radius: 99px; background: rgba(120, 90, 60, 0.16); overflow: hidden; }
-    #woodFill { height: 100%; width: 0; border-radius: 99px; background: linear-gradient(90deg, #f2a63b, #e8654a); transition: width .25s ease; }
-    #buildBtn {
-      width: 100%;
-      min-height: 42px;
-      margin-top: 10px;
-      border: 0;
-      border-radius: 14px;
-      background: var(--coral);
-      color: #fff;
-      font-size: 15px;
-      font-weight: 800;
-      box-shadow: 0 4px 0 var(--coral-dark);
-      transition: transform .1s, opacity .2s;
-    }
-    #buildBtn:active:not(:disabled) { transform: translateY(2px); box-shadow: 0 2px 0 var(--coral-dark); }
-    #buildBtn:disabled { opacity: 0.38; box-shadow: none; }
 
     #topRight {
       position: absolute;
@@ -186,6 +151,8 @@
     }
     #hintBar::before { content: "TIP"; font-size: 10px; letter-spacing: .12em; color: #fff; background: var(--teal); border-radius: 999px; padding: 3px 7px; flex: none; }
     #hintBar.pop { animation: hintPop .32s cubic-bezier(.2, 1.6, .4, 1); }
+    /* 可互动时（看海 / 种菜 / 钓鱼 / 秘密基地）：提示条可点，等同按 E */
+    #hintBar.can-interact { pointer-events: auto; cursor: pointer; }
     @keyframes hintPop { 0% { transform: translateX(-50%) scale(0.85); } 100% { transform: translateX(-50%) scale(1); } }
     @keyframes hintPopM { 0% { transform: scale(0.9); } 100% { transform: scale(1); } }
     @keyframes hintPopL { 0% { transform: scale(0.88); } 100% { transform: scale(1); } }
@@ -232,10 +199,6 @@
     }
     .preset b { font-size: 15px; font-weight: 900; }
     .preset small { font-size: 10px; opacity: .72; font-weight: 600; }
-    .preset .lock { display: none; font-size: 10px; font-weight: 800; opacity: .85; white-space: nowrap; }
-    .preset.locked { opacity: 0.42; }
-    .preset.locked small { display: none; }
-    .preset.locked .lock { display: block; }
     .preset:active { transform: scale(0.95); }
     #preset0.on { background: #5aa9e6; color: #fff; }
     #preset1.on { background: #f2a63b; color: #fff; }
@@ -450,49 +413,6 @@
       color: #40332b;
       text-shadow: 0 1px 0 rgba(255, 255, 255, 0.6);
     }
-    .level-list {
-      display: grid;
-      grid-template-columns: repeat(3, 1fr);
-      gap: 14px;
-      margin-top: 24px;
-    }
-    .level-card {
-      text-align: left;
-      background: var(--card);
-      border: 2px solid rgba(255, 255, 255, 0.85);
-      border-radius: 22px;
-      padding: 16px 16px 14px;
-      display: flex;
-      flex-direction: column;
-      gap: 5px;
-      color: var(--ink);
-      box-shadow: var(--shadow);
-      transition: transform .16s ease, box-shadow .16s ease;
-      min-height: 196px;
-      backdrop-filter: blur(8px);
-    }
-    .level-card:hover:not(:disabled) { transform: translateY(-5px); box-shadow: 0 16px 34px rgba(70, 46, 28, 0.26); }
-    .level-card:active:not(:disabled) { transform: translateY(-1px) scale(0.99); }
-    .lv-no { font-size: 11px; font-weight: 800; letter-spacing: .12em; color: var(--coral); }
-    .lv-name { font-size: 22px; font-weight: 900; }
-    .lv-sub { font-size: 12.5px; line-height: 1.4; color: var(--ink-soft); flex: 1; }
-    .lv-stars { font-size: 20px; letter-spacing: 2px; line-height: 1; }
-    .star { color: rgba(110, 85, 60, 0.22); }
-    .star.on { color: #f2b01e; }
-    .lv-best { font-size: 12px; color: var(--ink-soft); font-weight: 700; }
-    .lv-go {
-      align-self: flex-start;
-      margin-top: 6px;
-      padding: 8px 15px;
-      border-radius: 999px;
-      background: var(--coral);
-      color: #fff;
-      font-size: 13px;
-      font-weight: 800;
-      box-shadow: 0 3px 0 var(--coral-dark);
-    }
-    .level-card.locked { opacity: 0.66; filter: saturate(0.65); }
-    .level-card.locked .lv-go { background: #b6a99c; box-shadow: 0 3px 0 #998c80; }
     .help-line {
       display: inline-block;
       margin-top: 18px;
@@ -527,14 +447,9 @@
     .free-roam-btn:hover { transform: translateY(-2px); box-shadow: 0 14px 28px rgba(40, 80, 70, 0.26); }
     .free-roam-btn:active { transform: translateY(0) scale(0.99); }
 
-    /* 自由岛：没有任务卡和计时，提示条可点来互动 */
-    .free-mode #questCard { display: none !important; }
-    .free-mode #timer { display: none !important; }
-    .free-mode #hintBar.can-interact { pointer-events: auto; cursor: pointer; }
-
-    /* 自由岛：小岛小事清单 */
+    /* 自由岛（唯一模式）：小岛小事清单，左上常驻 */
     #freeCard {
-      display: none;
+      display: block;
       position: absolute;
       top: max(12px, env(safe-area-inset-top));
       left: max(12px, env(safe-area-inset-left));
@@ -546,7 +461,6 @@
       backdrop-filter: blur(6px);
       pointer-events: none;
     }
-    .free-mode #freeCard { display: block; }
     .fc-head { display: flex; align-items: baseline; gap: 6px; }
     .fc-kicker { font-size: 10px; font-weight: 800; letter-spacing: .1em; color: var(--coral); }
     #fcTitle { font-size: 14px; font-weight: 900; color: var(--ink); }
@@ -598,12 +512,6 @@
     }
     .panel h2 { margin: 0 0 4px; font-size: 28px; font-weight: 900; }
     .panel .sub { margin: 0 0 14px; font-size: 13px; color: var(--ink-soft); font-weight: 700; }
-    .win-stars { font-size: 34px; letter-spacing: 6px; line-height: 1; margin: 4px 0 14px; }
-    .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 12px; }
-    .stat { background: rgba(255, 255, 255, 0.7); border-radius: 14px; padding: 10px 6px; }
-    .stat b { display: block; font-size: 19px; font-weight: 900; font-variant-numeric: tabular-nums; }
-    .stat span { font-size: 11px; color: var(--ink-soft); font-weight: 700; }
-    .note { margin: 0 0 14px; font-size: 12px; color: var(--ink-soft); font-weight: 700; }
     .btn {
       width: 100%;
       min-height: 48px;
@@ -631,21 +539,81 @@
       font-weight: 600;
     }
     .controls-help b { color: var(--ink); }
-    #overlayMenu, #overlayWin { background: rgba(40, 56, 70, 0.42); }
-    #overlayWin { justify-content: flex-end; padding-right: max(24px, 7vw); }
-    #overlayWin .panel { margin: 0; }
+    #overlayMenu, #overlayCollect { background: rgba(40, 56, 70, 0.42); }
+
+    /* 小岛图鉴：竖屏 / 横屏都靠面板自身滚动，不撑破视口 */
+    #overlayCollect { padding: 16px; }
+    .collect-panel {
+      width: min(460px, 100%);
+      max-height: calc(100vh - 32px);
+      max-height: calc(100dvh - 32px);
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      -webkit-overflow-scrolling: touch;
+      text-align: left;
+      padding: 20px 20px 18px;
+    }
+    .collect-panel h2, .collect-panel .sub { text-align: center; }
+    .collect-panel .sub { margin-bottom: 12px; }
+    .collect-section { margin-bottom: 12px; }
+    .collect-section > b {
+      display: block;
+      margin-bottom: 6px;
+      font-size: 12px;
+      font-weight: 800;
+      letter-spacing: .1em;
+      color: var(--coral);
+    }
+    .collect-list { display: flex; flex-wrap: wrap; gap: 6px; }
+    .collect-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      min-height: 32px;
+      padding: 4px 11px;
+      border: 1.5px solid rgba(111, 93, 79, 0.16);
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.55);
+      color: var(--ink-soft);
+      font-size: 12.5px;
+      font-weight: 700;
+      line-height: 1.25;
+      white-space: nowrap;
+    }
+    .collect-item.got {
+      color: var(--ink);
+      background: rgba(255, 255, 255, 0.94);
+      border-color: rgba(63, 154, 158, 0.5);
+      box-shadow: 0 2px 0 rgba(63, 154, 158, 0.18);
+    }
+    .collect-item i, .collect-item .dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: currentColor;
+      flex: none;
+    }
+    .collect-item b { color: inherit; font-weight: 800; }
+    .collect-item.got b { color: var(--teal); }
+    .collect-item:not(.got) b { opacity: .5; }
+    .collect-base {
+      padding: 10px 12px;
+      border: 1.5px solid rgba(111, 93, 79, 0.14);
+      border-radius: 14px;
+      background: rgba(255, 255, 255, 0.62);
+      font-size: 12.5px;
+      font-weight: 700;
+      line-height: 1.6;
+      color: var(--ink-soft);
+    }
+    .collect-panel .btn { margin-top: 14px; }
 
     /* ---------- 手机 / 窄屏：JS 按逻辑视口宽 ≤ 760 加 html.sf-narrow ---------- */
-    html.sf-narrow #questCard { width: 168px; padding: 9px 10px; border-radius: 16px; }
-    html.sf-narrow #questName { font-size: 14px; }
-    html.sf-narrow #questStep { font-size: 10.5px; margin: 3px 0 6px; }
-    html.sf-narrow .wood-row { font-size: 12px; gap: 6px; }
-    html.sf-narrow #buildBtn { min-height: 44px; font-size: 13px; margin-top: 7px; }
-    html.sf-narrow #topRight { gap: 4px; }
-    html.sf-narrow .pill { height: 40px; padding: 0 8px; font-size: 12px; }
+    html.sf-narrow #topRight { gap: 3px; }
+    html.sf-narrow .pill { height: 40px; padding: 0 6px; font-size: 12px; }
     html.sf-narrow .round { width: 44px; height: 44px; }
     html.sf-narrow #hintBar {
-      top: 192px;
+      top: max(112px, calc(env(safe-area-inset-top) + 108px));
       left: 10px;
       right: 10px;
       transform: none;
@@ -675,44 +643,27 @@
     html.sf-narrow #jumpBtn { width: 80px; height: 80px; }
     html.sf-narrow #actBtn { width: 88px; height: 88px; }
     html.sf-narrow #toast { bottom: 236px; }
-    html.sf-narrow #overlayWin { justify-content: center; padding-right: 14px; }
     html.sf-narrow .title { font-size: clamp(42px, 13vw, 64px); }
     html.sf-narrow .tagline { font-size: 14px; }
-    html.sf-narrow .level-list { grid-template-columns: 1fr; gap: 10px; margin-top: 16px; }
-    html.sf-narrow .level-card {
-      min-height: 0;
-      padding: 12px 14px;
-      display: grid;
-      grid-template-columns: 1fr auto;
-      grid-template-areas: "no stars" "name stars" "sub go";
-      align-items: center;
-      column-gap: 10px;
-      row-gap: 2px;
-    }
-    html.sf-narrow .lv-no { grid-area: no; }
-    html.sf-narrow .lv-name { grid-area: name; font-size: 19px; }
-    html.sf-narrow .lv-sub { grid-area: sub; font-size: 12px; }
-    html.sf-narrow .lv-stars { grid-area: stars; font-size: 17px; text-align: right; }
-    html.sf-narrow .lv-best { display: none; }
-    html.sf-narrow .lv-go { grid-area: go; margin-top: 0; justify-self: end; padding: 6px 12px; font-size: 12px; }
     html.sf-narrow .help-line { margin-top: 12px; font-size: 12px; padding: 8px 12px; }
     html.sf-narrow .free-roam-btn { margin-top: 12px; min-height: 48px; font-size: 14px; padding: 8px 12px; }
-    html.sf-narrow #freeCard { width: 168px; padding: 8px 9px; border-radius: 16px; }
+    /* 390 宽时清单 168px；更窄的竖屏（如 360）让清单收一点，给右上 3 个圆钮 + 星数让位 */
+    html.sf-narrow #freeCard { width: min(168px, calc(100vw - 218px)); padding: 8px 9px; border-radius: 16px; }
     html.sf-narrow #fcTitle { font-size: 13px; }
     html.sf-narrow .fc-kicker { font-size: 9px; }
     html.sf-narrow #freeTaskList { gap: 3px 6px; margin-top: 5px; }
     html.sf-narrow .fc-item { font-size: 11px; }
-    html.sf-narrow .free-mode #hintBar { top: max(112px, calc(env(safe-area-inset-top) + 108px)); }
+    html.sf-narrow .collect-panel { padding: 16px 14px 14px; }
+    html.sf-narrow .collect-item { font-size: 12px; padding: 4px 10px; }
     html.sf-narrow .overlay { padding: 14px; }
     /* ---------- 手机横屏：JS 算好后加 html.sf-landscape；强制横屏时整页旋转 ---------- */
-    html.sf-landscape #questCard, html.sf-landscape #freeCard {
+    html.sf-landscape #freeCard {
       top: max(8px, env(safe-area-inset-top));
       left: max(8px, env(safe-area-inset-left));
       width: 190px;
-      padding: 7px 9px;
+      padding: 6px 8px;
       border-radius: 14px;
     }
-    html.sf-landscape #freeCard { padding: 6px 8px; }
     html.sf-landscape .fc-head { gap: 5px; }
     html.sf-landscape .fc-kicker { font-size: 9px; }
     html.sf-landscape #fcTitle { font-size: 12px; }
@@ -720,12 +671,6 @@
     html.sf-landscape #freeTaskList { margin-top: 4px; gap: 2px 6px; }
     html.sf-landscape .fc-item { font-size: 11px; gap: 3px; }
     html.sf-landscape .fc-item::before { width: 10px; height: 10px; font-size: 8px; line-height: 8px; }
-    html.sf-landscape #questName { font-size: 13px; }
-    html.sf-landscape #questStep { font-size: 10px; line-height: 1.3; margin: 2px 0 5px; min-height: 0; }
-    html.sf-landscape .wood-row { font-size: 11px; gap: 5px; }
-    html.sf-landscape .wood-ico { width: 15px; height: 8px; }
-    html.sf-landscape #woodBar { margin-top: 4px; height: 6px; }
-    html.sf-landscape #buildBtn { min-height: 44px; margin-top: 6px; border-radius: 12px; font-size: 12.5px; }
     html.sf-landscape #topRight {
       top: max(8px, env(safe-area-inset-top));
       right: max(8px, env(safe-area-inset-right));
@@ -748,7 +693,6 @@
     }
     html.sf-landscape #hintBar::before { display: none; }
     html.sf-landscape #hintBar.pop { animation: hintPopL .32s cubic-bezier(.2, 1.6, .4, 1); }
-    html.sf-landscape .free-mode #hintBar { top: max(8px, env(safe-area-inset-top)); }
     html.sf-landscape #stickyBar {
       left: max(10px, env(safe-area-inset-left));
       bottom: calc(120px + env(safe-area-inset-bottom));
@@ -763,7 +707,6 @@
     html.sf-landscape .preset { min-width: 56px; flex: none; min-height: 44px; padding: 2px 6px; border-radius: 11px; }
     html.sf-landscape .preset b { font-size: 12px; }
     html.sf-landscape .preset small { font-size: 8px; }
-    html.sf-landscape .preset .lock { font-size: 8px; }
     html.sf-landscape #actions {
       right: max(10px, env(safe-area-inset-right));
       bottom: max(10px, env(safe-area-inset-bottom));
@@ -779,49 +722,34 @@
     html.sf-landscape #toast { bottom: 96px; font-size: 13px; }
     html.sf-landscape #joy { display: flex; }
 
-    /* 开始 / 结算 / 暂停：横屏压扁，尽量一屏放下 */
+    /* 开始 / 暂停 / 图鉴：横屏压扁，尽量一屏放下 */
     html.sf-landscape .overlay {
       padding: 10px max(10px, env(safe-area-inset-right)) 10px max(10px, env(safe-area-inset-left));
     }
     html.sf-landscape #overlayStart { align-items: center; }
-    html.sf-landscape #overlayWin { justify-content: center; padding-right: 10px; }
     html.sf-landscape .start-card { width: min(760px, 100%); }
     html.sf-landscape .kicker { font-size: 9px; padding: 3px 10px 3px 13px; letter-spacing: .22em; }
     html.sf-landscape .title { font-size: 34px; margin: 5px 0 2px; }
     html.sf-landscape .tagline { font-size: 12px; margin: 4px 0 0; }
-    html.sf-landscape .level-list { grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 8px; }
-    html.sf-landscape .level-card {
-      min-height: 0;
-      padding: 7px 9px;
-      gap: 2px;
-      border-radius: 16px;
-      display: flex;
-      flex-direction: column;
-      align-items: flex-start;
-    }
-    html.sf-landscape .lv-no { font-size: 10px; }
-    html.sf-landscape .lv-name { font-size: 15px; }
-    html.sf-landscape .lv-sub { display: none; }
-    html.sf-landscape .lv-stars { font-size: 14px; letter-spacing: 1px; text-align: left; }
-    html.sf-landscape .lv-best { display: none; }
-    html.sf-landscape .lv-go { align-self: flex-start; margin-top: 2px; padding: 4px 10px; font-size: 11px; }
     html.sf-landscape .free-roam-btn { margin-top: 8px; min-height: 44px; padding: 5px 12px; font-size: 13px; }
     html.sf-landscape .free-roam-btn span { font-size: 10.5px; }
     html.sf-landscape .help-line { margin-top: 8px; padding: 5px 10px; font-size: 11px; }
     html.sf-landscape .panel { padding: 12px 16px; border-radius: 20px; }
     html.sf-landscape .panel h2 { font-size: 20px; }
     html.sf-landscape .panel .sub { margin: 0 0 6px; font-size: 11.5px; }
-    html.sf-landscape .win-stars { font-size: 24px; margin: 2px 0 8px; }
-    html.sf-landscape .stats { margin-bottom: 8px; }
-    html.sf-landscape .stat { padding: 6px 4px; }
-    html.sf-landscape .stat b { font-size: 15px; }
-    html.sf-landscape .stat span { font-size: 10px; }
-    html.sf-landscape .note { margin: 0 0 8px; font-size: 11px; }
     html.sf-landscape .btn { min-height: 44px; font-size: 13px; margin-top: 6px; }
     html.sf-landscape .controls-help { display: none; }
+    html.sf-landscape .collect-panel { padding: 12px 16px; width: min(520px, 100%); }
+    html.sf-landscape .collect-section { margin-bottom: 8px; }
+    html.sf-landscape .collect-section > b { margin-bottom: 4px; font-size: 11px; }
+    html.sf-landscape .collect-list { gap: 4px; }
+    html.sf-landscape .collect-item { min-height: 30px; padding: 3px 9px; font-size: 11.5px; }
+    html.sf-landscape .collect-base { padding: 7px 10px; font-size: 11.5px; line-height: 1.5; }
+    html.sf-landscape .collect-panel .btn { margin-top: 8px; }
     /* 横屏且逻辑宽 ≤ 640 再压一档 */
-    html.sf-landscape-sm #questCard, html.sf-landscape-sm #freeCard { left: max(6px, env(safe-area-inset-left)); width: 158px; padding: 6px 8px; }
+    html.sf-landscape-sm #freeCard { left: max(6px, env(safe-area-inset-left)); width: 158px; padding: 6px 8px; }
     html.sf-landscape-sm .fc-item { font-size: 10px; }
+    html.sf-landscape-sm .collect-panel { width: min(460px, 100%); }
     html.sf-landscape-sm #hintBar {
       left: calc(172px + env(safe-area-inset-left));
       right: calc(222px + env(safe-area-inset-right));
@@ -834,20 +762,6 @@
 </head>
 <body>
   <div id="hud" class="hidden">
-    <div id="questCard">
-      <div class="q-head">
-        <span id="questLevel">第 1 关</span>
-        <b id="questName">林间空地</b>
-      </div>
-      <p id="questStep">先捡起斧子</p>
-      <div class="wood-row">
-        <span class="wood-ico"></span>
-        <span id="woodText">木头 0/4</span>
-      </div>
-      <div id="woodBar"><div id="woodFill"></div></div>
-      <button type="button" id="buildBtn" disabled>建房子</button>
-    </div>
-
     <div id="freeCard">
       <div class="fc-head">
         <span class="fc-kicker">自由岛</span>
@@ -865,8 +779,13 @@
     </div>
 
     <div id="topRight">
-      <span class="pill" id="timer">00:00</span>
-      <span class="pill" id="starCount" title="海星">★ 0/3</span>
+      <span class="pill" id="starCount" title="海星">★ 0/6</span>
+      <button type="button" class="round" id="collectBtn" title="小岛图鉴" aria-label="小岛图鉴">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 6.2C10.2 4.9 7.8 4.3 4.5 4.5v13c3.3-.2 5.7.4 7.5 1.7 1.8-1.3 4.2-1.9 7.5-1.7v-13c-3.3-.2-5.7.4-7.5 1.7z"/>
+          <path d="M12 6.2v13"/>
+        </svg>
+      </button>
       <button type="button" class="round" id="muteBtn" title="声音" aria-label="声音">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M4 9v6h4l5 4V5L8 9H4z" fill="currentColor" stroke="none"/>
@@ -887,13 +806,13 @@
     <div id="stickyBar">
       <span class="sticky-cap">黏度</span>
       <button type="button" class="preset on" id="preset0" title="轻快">
-        <b>轻快</b><small>走得快</small><span class="lock">未解锁</span>
+        <b>轻快</b><small>走得快</small>
       </button>
       <button type="button" class="preset" id="preset1" title="黏脚">
-        <b>黏脚</b><small>过沟</small><span class="lock">未解锁</span>
+        <b>黏脚</b><small>过沟</small>
       </button>
       <button type="button" class="preset" id="preset2" title="超黏">
-        <b>超黏</b><small>远跳</small><span class="lock">未解锁</span>
+        <b>超黏</b><small>远跳</small>
       </button>
     </div>
 
@@ -947,27 +866,9 @@
     <div class="start-card">
       <span class="kicker">STICKY FEET ISLAND</span>
       <h1 class="title">黏脚小岛</h1>
-      <p class="tagline">太阳正好，海风慢慢 —— 走一走，砍点木头，把家盖起来</p>
-      <div class="level-list" id="levelList"></div>
-      <button type="button" class="free-roam-btn" id="freeRoamBtn"><b>随便逛逛 · 自由岛</b><span>不赶任务，看海发呆也行</span></button>
-      <div class="help-line">点地 / 横屏摇杆走路 · WASD · 按住【跳】蓄力 · 1 2 3 切黏度 · 拖画布转视角</div>
-    </div>
-  </div>
-
-  <div class="overlay hidden" id="overlayWin">
-    <div class="panel">
-      <h2 id="winTitle">家盖好了！</h2>
-      <p class="sub" id="winSub"></p>
-      <div class="win-stars" id="winStarRow"></div>
-      <div class="stats">
-        <div class="stat"><b id="winTime">00:00</b><span>用时</span></div>
-        <div class="stat"><b id="winStars">0 / 3</b><span>海星</span></div>
-        <div class="stat"><b id="winWoodNeed">-</b><span>木头</span></div>
-      </div>
-      <p class="note" id="winNote"></p>
-      <button type="button" class="btn primary" id="winNext">下一关</button>
-      <button type="button" class="btn" id="winReplay">再玩一次</button>
-      <button type="button" class="btn" id="winMenu">返回选关</button>
+      <p class="tagline">太阳正好，海风慢慢 —— 逛逛岛、种点菜、钓钓鱼，再搭个秘密基地</p>
+      <button type="button" class="free-roam-btn" id="startFreeBtn"><b>上岛 · 随便逛逛</b><span>不赶任务，看海发呆也行</span></button>
+      <div class="help-line">点地 / 横屏摇杆走路 · 拿斧子砍树 · 按 E 或点提示条互动（种菜 / 钓鱼 / 秘密基地 / 空投箱）· 1 2 3 切黏度 · 拖画布转视角</div>
     </div>
   </div>
 
@@ -976,24 +877,40 @@
       <h2>歇一会儿</h2>
       <p class="sub">喝口水，岛又不会跑</p>
       <button type="button" class="btn primary" id="resumeBtn">继续游戏</button>
-      <button type="button" class="btn" id="menuReplayBtn">重玩本关</button>
-      <button type="button" class="btn" id="menuBackBtn">返回选关</button>
+      <button type="button" class="btn" id="menuCollectBtn">小岛图鉴</button>
+      <button type="button" class="btn" id="menuRestartBtn">重新开始</button>
+      <button type="button" class="btn" id="menuBackBtn">回标题</button>
       <button type="button" class="btn" id="menuMuteBtn">声音：开</button>
       <div class="controls-help">
         <b>走路</b>：点地面 / 手机横屏左下摇杆 / WASD / 方向键<br>
         <b>跳</b>：按住【跳】或空格蓄力，松手起跳；超黏跳最远、走得最慢<br>
         <b>砍树</b>：点【拿】捡斧子，再点【砍】或直接点树（手机按住【砍】连劈）<br>
+        <b>互动</b>：种菜 / 钓鱼 / 秘密基地 / 空投箱，靠近后按 E 或点提示条<br>
         <b>镜头</b>：按住画布拖 / 滚轮 / 双指捏合
       </div>
     </div>
   </div>
 
+  <div class="overlay hidden" id="overlayCollect">
+    <div class="panel collect-panel">
+      <h2>小岛图鉴</h2>
+      <p class="sub">种过的菜、钓到的鱼，还有搭起来的秘密基地</p>
+      <div class="collect-section"><b>小菜园</b><div id="collectCrops" class="collect-list"></div></div>
+      <div class="collect-section"><b>小鱼篓</b><div id="collectFish" class="collect-list"></div></div>
+      <div class="collect-section"><b>秘密基地</b><div id="collectBase" class="collect-base"></div></div>
+      <div class="collect-section"><b>小岛收藏</b><div id="collectStats" class="collect-list"></div></div>
+      <button type="button" class="btn primary" id="collectClose">关上看看</button>
+    </div>
+  </div>
+
   <!-- three.js r160.1 MIT -->
   <script src="vendor/three.min.js"></script>
-  <script src="src/config.js?v=11"></script>
-  <script src="src/audio.js?v=11"></script>
-  <script src="src/character.js?v=11"></script>
-  <script src="src/world.js?v=11"></script>
-  <script src="src/game.js?v=11"></script>
+  <script src="src/config.js?v=14"></script>
+  <script src="src/audio.js?v=14"></script>
+  <script src="src/character.js?v=14"></script>
+  <script src="src/world.js?v=14"></script>
+  <script src="src/cozy.js?v=14"></script>
+  <script src="src/airdrop.js?v=14"></script>
+  <script src="src/game.js?v=14"></script>
 </body>
 </html>

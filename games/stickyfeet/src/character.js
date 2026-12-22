@@ -1,4 +1,4 @@
-// 黏脚小岛 · 角色：软绳腿、探险帽、围巾、背包、表情
+// 黏脚小岛 · 角色：软绳腿、探险帽、围巾、背包、表情、duang 弹性反馈
 (function (root) {
   'use strict';
   var SF = root.SF = root.SF || {};
@@ -7,6 +7,81 @@
   function dampAngle(current, target, lambda, dt) {
     var diff = Math.atan2(Math.sin(target - current), Math.cos(target - current));
     return current + diff * (1 - Math.exp(-lambda * dt));
+  }
+
+  // 角色 duang（弹性反馈）参数：频率 Hz / 阻尼比 / 幅度（压扁比例，1 = 100%）。
+  // 只驱动视觉弹簧，不参与移动/碰撞/骨架世界坐标；调手感只改这一张表（另挂 SF.CHAR_DUANG 方便调参）。
+  var DUANG = {
+    // 身体主弹簧：落地压扁 → 回弹 → 轻微拉长 → 回正
+    BODY_HZ: 3.1,
+    BODY_DAMP: 0.36,
+    LAND_SQUASH: 0.085,     // 落地最大压扁（Y 压 8.5%，XZ 反向补）
+    LAND_MIN: 0.4,
+    XZ_COMP: 0.62,          // XZ 鼓胀 = 压扁量 × 0.62
+    TAKEOFF_STRETCH: 0.07,  // 起跳瞬间拉长
+    CHARGE_SQUASH: 0.05,    // 满蓄力微蹲的横向鼓胀
+    CHOP_SQUASH: 0.06,      // 挥砍到命中段身体跟一下
+    STEP_SQUASH: 0.022,     // 走路每一步轻压
+    STEP_DIP: 0.016,        // 走路每一步身体小下沉
+    AIR_VY_GAIN: 0.018,     // 空中按 vy 拉伸/压缩
+    AIR_STRETCH_MAX: 0.075,
+    AIR_SQUASH_MAX: 0.06,
+    HOP_HZ: 3.6,
+    HOP_DAMP: 0.34,
+    BODY_JIGGLE: 0.32,      // 肚子比身体再慢半拍抖一下
+    BODY_JIGGLE_HZ: 2.4,
+    // 附件慢半拍：频率比身体低，各自一条 spring；相对根节点的小位移/小角度，必须回正
+    FOLLOW_HZ: 1.9,
+    FOLLOW_DAMP: 0.26,
+    HEAD_FOLLOW: 0.42,
+    HEAD_NOD_HZ: 2.8,
+    HEAD_NOD_DAMP: 0.34,
+    HEAD_NOD_CHOP: 0.09,
+    HEAD_NOD_LAND: 0.06,
+    HAT_FOLLOW: 0.55,
+    HAT_TILT: 1.0,
+    HAT_CHOP: 0.10,
+    PACK_FOLLOW: 0.48,
+    PACK_TILT: 0.75,
+    PACK_CHOP: 0.08,
+    SCARF_HZ: 2.3,
+    SCARF_DAMP: 0.24,
+    SCARF_TILT: 1.7,
+    SCARF_SWAY: 1.0,
+    SCARF_LIFT: 0.42,
+    SCARF_CHOP: 0.16,
+    AHOGE_HZ: 2.6,
+    AHOGE_DAMP: 0.22,
+    AHOGE_TILT: 2.2,
+    AHOGE_SWAY: 1.1,
+    AHOGE_CHOP: 0.18,
+    // 安全钳制：极端 dt / 叠加也不把角色压变形
+    SQUASH_MIN: -0.11,
+    SQUASH_MAX: 0.12
+  };
+  SF.CHAR_DUANG = DUANG;
+
+  // 弹簧-阻尼积分：半隐式欧拉 + 120Hz 子步；低帧率也稳定，target=0 时必然回正、不累积漂移。
+  function springTo(sp, target, hz, damp, dt) {
+    var h = dt > 0.1 ? 0.1 : dt;
+    if (!(h > 0)) return;
+    var steps = Math.ceil(h * 120);
+    var step = h / steps;
+    var w = hz * 6.283185307179586;
+    var k = w * w;
+    var c = 2 * damp * w;
+    for (var i = 0; i < steps; i++) {
+      sp.v += (-k * (sp.x - target) - c * sp.v) * step;
+      sp.x += sp.v * step;
+    }
+    if (Math.abs(sp.x - target) < 0.0004 && Math.abs(sp.v) < 0.004) {
+      sp.x = target;
+      sp.v = 0;
+    }
+  }
+  function springReset(sp) {
+    sp.x = 0;
+    sp.v = 0;
   }
 
   SF.createCharacter = function (scene, heightAt) {
@@ -52,7 +127,11 @@
     var rig = new THREE.Group();
     var bob = new THREE.Group();
     var torso = new THREE.Group();
+    // 手臂单独挂在 armsRoot 上：位置/扭转跟随躯干，但不吃躯干的 duang 缩放，
+    // 这样拿在手里的斧子世界大小始终不变（斧子挂在 armR.hand 下）。
+    var armsRoot = new THREE.Group();
     bob.add(torso);
+    bob.add(armsRoot);
     rig.add(bob);
     rig.scale.setScalar(K);
     scene.add(rig);
@@ -78,13 +157,15 @@
     scarfTail.rotation.set(0.25, 0, -0.2);
     torso.add(scarfTail);
     // 背包
+    var packRig = new THREE.Group();
+    torso.add(packRig);
     var pack = mesh(new THREE.BoxGeometry(0.3, 0.34, 0.16), mat.pack, 0, 0.04, -0.3);
-    torso.add(pack);
+    packRig.add(pack);
     var packFlap = mesh(new THREE.BoxGeometry(0.32, 0.1, 0.17), mat.packDark, 0, 0.16, -0.3);
-    torso.add(packFlap);
+    packRig.add(packFlap);
     var roll = mesh(new THREE.CylinderGeometry(0.065, 0.065, 0.34, 10), mat.scarf, 0, 0.25, -0.33);
     roll.rotation.z = Math.PI / 2;
-    torso.add(roll);
+    packRig.add(roll);
 
     // ---- 头 ----
     var head = new THREE.Group();
@@ -105,15 +186,25 @@
       var tuft = mesh(new THREE.SphereGeometry(0.09, 12, 10), mat.hair, side * 0.215, 0.08, 0.03, 0.7, 1.15, 0.85);
       head.add(tuft);
     });
-    // 帽子：帽檐 + 帽顶 + 帽带
+    // 帽子：帽檐 + 帽顶 + 帽带（挂在 hatRig 上，可整顶滞后/后仰）
+    var hatRig = new THREE.Group();
+    head.add(hatRig);
     var hatBrim = mesh(new THREE.CylinderGeometry(0.37, 0.38, 0.028, 24), mat.hat, 0, 0.31, 0.01);
-    head.add(hatBrim);
+    hatRig.add(hatBrim);
     var hatCrown = mesh(new THREE.CylinderGeometry(0.17, 0.215, 0.17, 20), mat.hat, 0, 0.4, 0.01);
-    head.add(hatCrown);
+    hatRig.add(hatCrown);
     var hatBand = mesh(new THREE.CylinderGeometry(0.221, 0.226, 0.045, 20), mat.hatBand, 0, 0.34, 0.01);
-    head.add(hatBand);
+    hatRig.add(hatBand);
     var hatTop = mesh(new THREE.SphereGeometry(0.17, 16, 10), mat.hat, 0, 0.48, 0.01, 1, 0.35, 1);
-    head.add(hatTop);
+    hatRig.add(hatTop);
+    // 呆毛：从帽后翘出来的一小撮，duang 的时候慢半拍甩（不挡脸）
+    var ahogeRig = new THREE.Group();
+    ahogeRig.position.set(0.03, 0.385, -0.2);
+    head.add(ahogeRig);
+    var ahogeStem = mesh(new THREE.CylinderGeometry(0.009, 0.022, 0.18, 8), mat.hair, 0, 0.09, 0, 1, 1, 1);
+    ahogeStem.rotation.x = -0.55;
+    var ahogeTip = mesh(new THREE.SphereGeometry(0.026, 10, 8), mat.hair, 0, 0.18, -0.058, 1, 1, 1);
+    ahogeRig.add(ahogeStem, ahogeTip);
     // 脸
     var eyes = [];
     [-1, 1].forEach(function (side) {
@@ -157,7 +248,7 @@
       arm.userData.hand = hand;
       arm.rotation.z = side * 0.18;
       arm.rotation.x = arm.userData.restX;
-      torso.add(arm);
+      armsRoot.add(arm);
       return arm;
     }
     var armL = makeArm(-1);
@@ -288,6 +379,37 @@
     var ringColor = 0xf5a742;
     var callbacks = { footLand: null };
 
+    // ---- duang 弹簧状态（纯视觉）：各自独立、target 有界，必然回正、不累积漂移 ----
+    var duangS = { x: 0, v: 0 };     // 身体压扁（+压扁 / -拉长）
+    var hopS = { x: 0, v: 0 };       // 走路上下弹（bob.position.y）
+    var jellyS = { x: 0, v: 0 };     // 肚子慢半拍跟一下（body.scale）
+    var headS = { x: 0, v: 0 };      // 头滞后（Y 位移）
+    var headNod = { x: 0, v: 0 };    // 头点一下（rotation.x）
+    var hatS = { x: 0, v: 0 };       // 帽子滞后（Y 位移）
+    var hatTilt = { x: 0, v: 0 };    // 帽子后仰/前倾（rotation.x）
+    var packS = { x: 0, v: 0 };      // 背包滞后（Y 位移）
+    var packTilt = { x: 0, v: 0 };   // 背包甩动（rotation.x）
+    var scarfX = { x: 0, v: 0 };     // 围巾尾巴（rotation.x）
+    var scarfZ = { x: 0, v: 0 };     // 围巾尾巴（rotation.z）
+    var scarfLift = { x: 0, v: 0 };  // 围巾尾巴（Y 位移）
+    var ahogeX = { x: 0, v: 0 };     // 呆毛（rotation.x）
+    var ahogeZ = { x: 0, v: 0 };     // 呆毛（rotation.z）
+    var duangAll = [duangS, hopS, jellyS, headS, headNod, hatS, hatTilt, packS, packTilt, scarfX, scarfZ, scarfLift, ahogeX, ahogeZ];
+    var lastGrounded = true;
+    var lastVy = 0;
+    var lastLand = 1.35;
+    var lastChop = -1;
+    var ignoreLandPulse = false;
+
+    function resetDuang() {
+      duangAll.forEach(springReset);
+      lastGrounded = true;
+      lastVy = 0;
+      lastLand = 1.35;
+      lastChop = -1;
+      ignoreLandPulse = false;
+    }
+
     function localToWorld(lx, ly, lz, out) {
       var c = Math.cos(state.yaw);
       var s = Math.sin(state.yaw);
@@ -386,6 +508,15 @@
       stretch = 1;
       headLagX = 0;
       headLagZ = 0;
+      // duang：清掉上一段的弹簧和落地/挥砍检测状态，传送/复活后不残留形变或突然抖一下
+      resetDuang();
+      state.grounded = true;
+      state.vy = 0;
+      state.land = 0;
+      state.charging = false;
+      state.charge = 0;
+      state.chop = -1;
+      state.holdingAxe = false;
       feet.forEach(function (foot) {
         localToWorld(foot.side * 0.2 * K, floorY + FOOT_Y, 0.02 * K, foot.pos);
         if (heightAt(foot.pos.x, foot.pos.z) < 0) {
@@ -402,6 +533,8 @@
         foot.sock.copy(foot.pos);
       });
       update(0.016, state);
+      // 传送/复活后若 game.js 里还残留上一帧的落地脉冲，下一帧别补抖一下（等它落回 0 再说）
+      ignoreLandPulse = true;
     }
 
     // 落地：把没踩实的脚收到脚下一带
@@ -470,6 +603,7 @@
       hipShown = THREE.MathUtils.damp(hipShown, hipTarget, 16, dt);
 
       // 脚
+      var stepCount = 0;
       feet.forEach(function (foot, index) {
         var other = feet[1 - index];
         socketAt(foot, foot.sock);
@@ -507,6 +641,7 @@
             foot.pos.y = (fh2 >= 0 ? fh2 : Math.max(0, fh)) + FOOT_Y;
             foot.pop = 1;
             foot.yaw = state.yaw;
+            stepCount++;
             if (callbacks.footLand) callbacks.footLand(foot.pos.x, foot.pos.y - FOOT_Y, foot.pos.z, false);
           }
           return;
@@ -579,6 +714,83 @@
         }
       }
 
+      // ---- duang：落地/起跳/挥砍/脚步的弹性反馈 + 附件慢半拍（纯视觉，不动骨架世界坐标）----
+      var groundedNow = !!state.grounded;
+      var vyNow = s.vy || 0;
+      var landNow = state.land || 0;
+      if (landNow <= 0.6) ignoreLandPulse = false;
+      var landHit = 0;
+      if (groundedNow && (lastGrounded === false || (landNow > 0.6 && lastLand <= 0.6 && !ignoreLandPulse))) {
+        if (lastGrounded === false) {
+          // 按落地前的下落速度决定压扁力度：小跳轻一点，满蓄力大跳压满
+          var fallSpd = Math.max(0, -lastVy);
+          landHit = THREE.MathUtils.clamp(0.4 + fallSpd * 0.09, DUANG.LAND_MIN, 1);
+        } else {
+          landHit = THREE.MathUtils.clamp(landNow / 1.35, 0.5, 1);
+        }
+      }
+      var takeoffHit = 0;
+      // 只有往上跳（vy > 0）才拉长；走出台沿（vy=0 开始下落）不弹
+      if (!groundedNow && lastGrounded && vyNow > 0.5) takeoffHit = THREE.MathUtils.clamp(vyNow / 8, 0.3, 1);
+      var chopHit = ch >= 0.5 && lastChop < 0.5;
+
+      // 目标形变：空中按 vy 拉伸/压缩；蓄力微蹲横向鼓胀；其余回正
+      var duangTarget = 0;
+      if (!groundedNow) {
+        duangTarget = THREE.MathUtils.clamp(-vyNow * DUANG.AIR_VY_GAIN, -DUANG.AIR_STRETCH_MAX, DUANG.AIR_SQUASH_MAX);
+      } else if (state.charging) {
+        duangTarget = state.charge * DUANG.CHARGE_SQUASH;
+      }
+
+      // 先步进弹簧（沿用上一帧的形变），再把本帧事件（落地/起跳/脚步/挥砍）叠上去；
+      // 这样低帧率（10~20fps）下事件那一帧的压扁/拉长也不会被同一帧的弹簧衰减吃掉。
+      springTo(duangS, duangTarget, DUANG.BODY_HZ, DUANG.BODY_DAMP, dt);
+      var stepK = 0;
+      if (stepCount > 0 && groundedNow && !landHit) stepK = THREE.MathUtils.clamp(state.speed / 2.2, 0.3, 1);
+      if (landHit > 0) {
+        duangS.x = Math.max(duangS.x, DUANG.LAND_SQUASH * landHit);
+        duangS.v = 0;
+      }
+      if (takeoffHit > 0) {
+        duangS.x = Math.min(duangS.x, -DUANG.TAKEOFF_STRETCH * takeoffHit);
+        duangS.v = 0;
+      }
+      if (stepK > 0) duangS.x = Math.max(duangS.x, DUANG.STEP_SQUASH * stepK);
+      if (chopHit) duangS.x = Math.max(duangS.x, DUANG.CHOP_SQUASH);
+      duangS.x = THREE.MathUtils.clamp(duangS.x, DUANG.SQUASH_MIN, DUANG.SQUASH_MAX);
+
+      // 身体主弹簧 + 肚子/附件各自慢半拍跟随（频率比身体低，所以滞后 + 过冲）
+      springTo(hopS, 0, DUANG.HOP_HZ, DUANG.HOP_DAMP, dt);
+      if (stepK > 0) hopS.x = Math.min(hopS.x, -DUANG.STEP_DIP * stepK);
+      springTo(jellyS, duangS.x * DUANG.BODY_JIGGLE, DUANG.BODY_JIGGLE_HZ, DUANG.BODY_DAMP, dt);
+      springTo(headS, duangS.x * DUANG.HEAD_FOLLOW, DUANG.FOLLOW_HZ, DUANG.FOLLOW_DAMP, dt);
+      springTo(headNod, 0, DUANG.HEAD_NOD_HZ, DUANG.HEAD_NOD_DAMP, dt);
+      springTo(hatS, duangS.x * DUANG.HAT_FOLLOW, DUANG.FOLLOW_HZ, DUANG.FOLLOW_DAMP, dt);
+      springTo(hatTilt, -duangS.x * DUANG.HAT_TILT, DUANG.FOLLOW_HZ, DUANG.FOLLOW_DAMP, dt);
+      springTo(packS, duangS.x * DUANG.PACK_FOLLOW, DUANG.FOLLOW_HZ, DUANG.FOLLOW_DAMP, dt);
+      springTo(packTilt, -duangS.x * DUANG.PACK_TILT, DUANG.FOLLOW_HZ, DUANG.FOLLOW_DAMP, dt);
+      springTo(scarfX, duangS.x * DUANG.SCARF_TILT, DUANG.SCARF_HZ, DUANG.SCARF_DAMP, dt);
+      springTo(scarfZ, duangS.x * DUANG.SCARF_SWAY, DUANG.SCARF_HZ, DUANG.SCARF_DAMP, dt);
+      springTo(scarfLift, duangS.x * DUANG.SCARF_LIFT, DUANG.SCARF_HZ, DUANG.SCARF_DAMP, dt);
+      springTo(ahogeX, -duangS.x * DUANG.AHOGE_TILT, DUANG.AHOGE_HZ, DUANG.AHOGE_DAMP, dt);
+      springTo(ahogeZ, duangS.x * DUANG.AHOGE_SWAY, DUANG.AHOGE_HZ, DUANG.AHOGE_DAMP, dt);
+
+      // 事件附加的小冲量（同样放在各自弹簧步进之后，低帧率也看得见）
+      if (landHit > 0) headNod.x = Math.max(headNod.x, DUANG.HEAD_NOD_LAND * landHit);
+      if (chopHit) {
+        // 挥到命中段：头点一下，帽子/背包/围巾/呆毛慢半拍甩一下
+        headNod.x += DUANG.HEAD_NOD_CHOP;
+        hatTilt.x -= DUANG.HAT_CHOP;
+        packTilt.x -= DUANG.PACK_CHOP;
+        scarfX.x += DUANG.SCARF_CHOP;
+        ahogeX.x -= DUANG.AHOGE_CHOP;
+        ahogeZ.x += (style === 1 ? 1 : -0.5) * DUANG.AHOGE_CHOP * 0.6;
+      }
+      lastGrounded = groundedNow;
+      lastVy = vyNow;
+      lastLand = landNow;
+      lastChop = ch;
+
       // 身体
       var c = Math.cos(state.yaw);
       var sn = Math.sin(state.yaw);
@@ -590,22 +802,36 @@
       rig.position.set(state.pos.x, state.feetY, state.pos.z);
       rig.rotation.set(0, state.yaw, 0);
 
-      var land = state.land || 0;
-      var sq = land * 0.14;
-      var rise = state.grounded ? 0 : THREE.MathUtils.clamp((s.vy || 0) * 0.03, -0.08, 0.12);
-      var sx = Math.max(0.72, 1 + sq - rise);
-      var sy = Math.max(0.72, 1 - sq + rise);
+      // duang：躯干绕脚底（rig 原点）压扁/拉长 —— 脚（独立 mesh）与软绳 socket 都不动，不悬空不陷地；
+      // 手臂/斧子走 armsRoot：只跟随躯干位置和扭转，不跟着缩放，拿斧子世界大小保持不变。
+      var du = duangS.x;
+      var sqx = 1 + du * DUANG.XZ_COMP;
+      var sqy = 1 - du;
+      var hipY = hipShown + chopDrop;
       body.position.set(0, 0, 0);
-      torso.position.y = hipShown + chopDrop;
-      torso.position.z = chopLunge;
+      torso.position.y = hipY * sqy;
+      torso.position.z = chopLunge * sqx;
       torso.rotation.y = chopTwist;
-      body.scale.set(sx, sy, sx);
+      torso.scale.set(sqx, sqy, sqx);
+      armsRoot.position.set(0, hipY * sqy, chopLunge * sqx);
+      armsRoot.rotation.y = chopTwist;
+      // 肚子比身体慢半拍再抖一下
+      var jg = jellyS.x;
+      body.scale.set(1 + jg * 0.5, 1 - jg, 1 + jg * 0.5);
       // 头部
       var breath = Math.sin(state.time * 2.1) * 0.006;
-      head.position.set(headLagX, 0.38 + breath, headLagZ);
-      head.rotation.x = windAmt * (-0.10) + strikeAmt * 0.18;
+      head.position.set(headLagX, 0.38 + breath + headS.x, headLagZ);
+      head.rotation.x = windAmt * (-0.10) + strikeAmt * 0.18 + headNod.x;
       bodyLean = THREE.MathUtils.damp(bodyLean, THREE.MathUtils.clamp(state.speed * 0.03 + dip * 0.22, 0, 0.3), 8, dt);
       bob.rotation.x = bodyLean + chopLean;
+      bob.position.y = hopS.x;
+      // 附件：慢半拍跟着弹（相对根节点的小位移/小角度，弹簧回正）
+      hatRig.position.set(0, hatS.x, 0);
+      hatRig.rotation.x = hatTilt.x;
+      packRig.position.set(0, packS.x, 0);
+      packRig.rotation.x = packTilt.x;
+      ahogeRig.rotation.x = ahogeX.x + Math.sin(state.time * 1.9) * 0.02;
+      ahogeRig.rotation.z = ahogeZ.x + Math.sin(state.time * 2.4 + 0.4) * 0.025;
       armL.position.set(-0.27, 0.08, 0.02);
       armR.position.set(0.27, 0.08, 0.02);
 
@@ -695,9 +921,10 @@
         swingFx.material.opacity = Math.sin(Math.min(1, tf * 1.15) * Math.PI) * 0.55;
         swingFx.scale.setScalar(0.85 + tf * 0.3);
       }
-      // 围巾随风飘
-      scarfTail.rotation.x = 0.25 + Math.sin(state.time * 2.6) * 0.08 + Math.min(0.25, state.speed * 0.02);
-      scarfTail.rotation.z = -0.2 + Math.sin(state.time * 3.3 + 0.6) * 0.07;
+      // 围巾随风飘 + duang 滞后（在原有摆动上叠自己的 spring）
+      scarfTail.position.y = 0.16 + scarfLift.x;
+      scarfTail.rotation.x = 0.25 + Math.sin(state.time * 2.6) * 0.08 + Math.min(0.25, state.speed * 0.02) + scarfX.x;
+      scarfTail.rotation.z = -0.2 + Math.sin(state.time * 3.3 + 0.6) * 0.07 + scarfZ.x;
 
       // 蓄力环
       chargeRing.visible = state.charging && state.grounded;

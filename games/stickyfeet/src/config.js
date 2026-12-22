@@ -44,121 +44,15 @@
   // 挥砍节奏：起手 → 劈下（HIT_AT 秒时命中）→ 收势
   SF.SWING = { DUR: 0.44, HIT_AT: 0.22 };
 
-  SF.LEVELS = [
-    {
-      id: 1,
-      key: 'meadow',
-      name: '林间空地',
-      subtitle: '风刚好，先把家盖起来',
-      doneText: '小屋的烟囱冒出第一缕烟，海风正好。',
-      presets: 1,
-      need: 4,
-      building: 'house',
-      worldLimit: 20,
-      terrain: [
-        { x: 0, z: 0, r: 14, y: 0 }
-      ],
-      spawn: { x: 1.0, z: 5.5, face: Math.atan2(-7.2, -1.5) },
-      camp: { x: -6.2, z: 4.0 },
-      axe: { x: 1.6, z: 0.2 },
-      trees: [
-        { x: 7.6, z: 4.4 },
-        { x: 9.2, z: -1.4 },
-        { x: -8.6, z: -5.0 }
-      ],
-      stars: [
-        { x: -10.4, z: -2.4, y: 0 },
-        { x: 10.8, z: 6.0, y: 0 },
-        { x: 4.2, z: -9.6, y: 0 }
-      ],
-      hints: [
-        '点一下地面就走过去；WASD / 方向键也行',
-        '右下角点一下【拿】，把斧子捡起来',
-        '拿着斧子点【砍】，走近木头它会自己跟回来',
-        '4 根木头就够啦，回营地【建房子】'
-      ]
-    },
-    {
-      id: 2,
-      key: 'creek',
-      name: '对岸的木头',
-      subtitle: '水沟不算宽，黏脚蓄满力就飞过去',
-      doneText: '跨过水沟的木头，一根都没浪费。',
-      presets: 2,
-      need: 6,
-      building: 'house',
-      worldLimit: 19,
-      terrain: [
-        { x: -6, z: 0, r: 8.2, y: 0 },
-        { x: 9.75, z: 0, r: 5.8, y: 0 }
-      ],
-      spawn: { x: -6.4, z: 3.0, face: Math.atan2(-2.2, -0.6) },
-      camp: { x: -8.6, z: 2.4 },
-      axe: { x: -4.8, z: -1.8 },
-      trees: [
-        { x: -3.6, z: 4.4 },
-        { x: 11.8, z: 2.4 },
-        { x: 13.2, z: -1.2 },
-        { x: 9.2, z: -3.4 }
-      ],
-      stars: [
-        { x: -11.8, z: -4.0, y: 0 },
-        { x: 3.075, z: 0, y: 1.35 },
-        { x: 12.4, z: 1.6, y: 0 }
-      ],
-      hints: [
-        '水沟拦路：按 2 切到【黏脚】',
-        '按住【跳】蓄满力，松手——飞过去',
-        '对岸的树也能砍，木头会自己跟回来'
-      ]
-    },
-    {
-      id: 3,
-      key: 'lighthouse',
-      name: '灯塔与高台',
-      subtitle: '高台用黏脚，远岛靠超黏',
-      doneText: '灯塔亮了，晚归的船都能找到家。',
-      presets: 3,
-      need: 8,
-      building: 'lighthouse',
-      worldLimit: 20,
-      terrain: [
-        { x: -4, z: 0, r: 9.4, y: 0 },
-        { x: 4.8, z: -1.0, r: 3.4, y: 1.5, cliff: true },
-        { x: 11.22, z: 4.61, r: 4.2, y: 0 }
-      ],
-      spawn: { x: -4.4, z: 5.6, face: Math.atan2(-6.0, -2.4) },
-      camp: { x: -10.4, z: 3.2 },
-      axe: { x: -2.6, z: 2.4 },
-      trees: [
-        { x: -7.8, z: -3.8 },
-        { x: -0.6, z: -4.4 },
-        { x: 4.9, z: -0.8 },
-        { x: 10.0, z: 5.8 },
-        { x: 13.2, z: 3.6 }
-      ],
-      stars: [
-        { x: -11.0, z: -3.4, y: 0 },
-        { x: 5.0, z: -1.2, y: 2.35 },
-        { x: 11.4, z: 5.0, y: 1.2 }
-      ],
-      hints: [
-        '高台得用【黏脚】蓄满力才跳得上去',
-        '远处的小岛，按 3 切【超黏】跳过去',
-        '岛上 5 棵树 = 10 根木头，够 8 根就行'
-      ]
-    }
-  ];
-
   SF.SAVE_KEY = 'stickyfeet.v2.save';
 
-  // 自由岛：不赶任务，随便逛逛（拿斧子砍树、跳岛、看海、摇木马都行）
+  // 自由岛（唯一地图）：不赶任务，随便逛逛、种点菜、钓钓鱼（拿斧子砍树、跳岛、看海、搭基地都行）
   SF.FREE = {
     id: 'free',
     key: 'free',
     free: true,
-    name: '随便逛逛',
-    subtitle: '不赶时间，先在岛上晃一晃',
+    name: '自由岛',
+    subtitle: '不赶时间，先逛逛、种点菜、钓钓鱼',
     presets: 3,
     need: 0,
     building: 'none',
@@ -193,9 +87,9 @@
       { x: 17.2, z: 13.2, y: 0 }
     ],
     hints: [
-      '随便逛逛：砍树、跳岛、看海都行',
-      '栈桥边能看海，营地旁能摇木马',
-      '按 E 或点提示条 · 三档黏度都开着'
+      '点一下地面就走过去；WASD / 方向键也行',
+      '按 E 或点提示条：种菜、钓鱼、看海、烤火都能玩',
+      '砍树、跳岛、搭秘密基地都行 · 1 2 3 切三档黏度'
     ]
   };
 
@@ -283,16 +177,6 @@
     };
   };
 
-  SF.getLevel = function (id) {
-    if (id === 'free') return SF.FREE;
-    for (var i = 0; i < SF.LEVELS.length; i++) if (SF.LEVELS[i].id === id) return SF.LEVELS[i];
-    return SF.LEVELS[0];
-  };
-
-  SF.woodTotal = function (level) {
-    return level.trees.length * 2;
-  };
-
   // ---------- 昼夜调色板（纯数据；世界/灯光按 tod 0~1 取色）----------
   function hex3(h) { return [((h >> 16) & 255) / 255, ((h >> 8) & 255) / 255, (h & 255) / 255]; }
   SF.TOD_KEYS = [
@@ -369,7 +253,7 @@
 
   // 默认存档
   SF.defaultSave = function () {
-    return { unlocked: 1, best: {}, muted: false, seenHelp: false };
+    return { muted: false, seenHelp: false, cozy: null };
   };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = SF;

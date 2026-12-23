@@ -90,14 +90,19 @@
   renderer.setPixelRatio(lowCpu ? 1 : Math.min(window.devicePixelRatio || 1, 2));
   renderer.setSize(view.w, view.h);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
-  renderer.toneMapping = THREE.NoToneMapping;
+  // 画面基调：ACES 电影级色调映射（高光收得软一点、暗部更沉、色彩更实）+ 曝光补偿
+  // （2026-12-23 对比后定：1.3 比 1.15 更有层次又不至于过曝；低功耗测试模式也走同一条）
+  var TONE_EXPOSURE = 1.3;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = TONE_EXPOSURE;
   renderer.shadowMap.enabled = !lowCpu;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   var renderTick = 0;
   function drawFrame() {
     renderTick++;
     if (lowCpu && (renderTick % 4) !== 0) return;
-    if (state.place === 'interior' && state.interior) renderer.render(state.interior.scene, state.interior.camera);
+    if (state.place === 'sea' && state.boatRun) renderer.render(state.boatRun.scene, state.boatRun.camera);
+    else if (state.place === 'interior' && state.interior) renderer.render(state.interior.scene, state.interior.camera);
     else renderer.render(scene, camera);
   }
   var canvas = renderer.domElement;
@@ -188,6 +193,18 @@
     if (state.place === 'interior') {
       state.place = 'island';
       document.body.classList.remove('in-interior');
+      if (state.char) state.char.setVisible(true);
+    }
+    if (state.boatRun) {
+      try { if (state.boatRun.dispose) state.boatRun.dispose(); } catch (e) { /* ignore */ }
+      state.boatRun = null;
+    }
+    if (state.place === 'sea') {
+      state.place = 'island';
+      document.body.classList.remove('in-sea');
+      seaTouch.left = false;
+      seaTouch.right = false;
+      seaDrag = null;
       if (state.char) state.char.setVisible(true);
     }
     if (state.airdrop) {
@@ -497,6 +514,144 @@
     refreshHint(false);
   }
 
+  // ---------- P3-C 出海小支线：栈桥边小船上船，顺风冲一段 ----------
+  function seaAxis() {
+    var ax = inputAxis();
+    var x = ax.on ? ax.x : 0;
+    if (joy.on) x = joy.x;
+    if (seaTouch.left) x -= 1;
+    if (seaTouch.right) x += 1;
+    if (seaDrag) x = seaDrag.dir;
+    return clamp(x, -1, 1);
+  }
+  function updateSeaHud() {
+    var s = state.boatRun && state.boatRun.getState ? state.boatRun.getState() : null;
+    if (!s) return;
+    var distEl = $('seaDist'), lootEl = $('seaLoot');
+    if (distEl) {
+      distEl.textContent = s.phase === 'finished' ? '到岸啦' : ('航程 ' + Math.floor(s.dist) + ' / ' + SF.BoatLogic.RUN_LENGTH + ' m');
+    }
+    if (lootEl) lootEl.textContent = '漂流物 木' + s.collected.wood + ' · 瓶' + s.collected.bottle;
+  }
+  function enterSea() {
+    if (state.phase !== 'playing' || state.paused || state.place !== 'island') return false;
+    if (!SF.BoatLogic || !SF.createBoatRun) return false;
+    if (state.fishing) cancelFishing(true);
+    if (state.charging) cancelCharge();
+    state.job = null;
+    state.hasGoal = false;
+    state.landing = null;
+    landPreview.visible = false;
+    state.chopT = 0;
+    state.chopTree = null;
+    state.chopHit = false;
+    state.chopFree = false;
+    state.swingQueued = false;
+    state.cinema = null;
+    keys.clear();
+    resetJoy();
+    resetActHold();
+    seaTouch.left = false;
+    seaTouch.right = false;
+    seaDrag = null;
+    var run = SF.createBoatRun({
+      palette: SF.timePalette(state.tod),
+      aspect: view.w / view.h,
+      duangPower: state.duangPower,
+      seed: ((Date.now() >>> 0) % 1000000) + 1
+    });
+    if (!run) return false;
+    state.boatRun = run;
+    state.place = 'sea';
+    if (state.char) state.char.setVisible(false);
+    var introEl = $('intro');
+    if (introEl) introEl.classList.remove('show');
+    state.interact = null;
+    state.hintText = '';
+    document.body.classList.add('in-sea');
+    SF.Audio.sfx('ui');
+    refreshHint(true);
+    updateSeaHud();
+    return true;
+  }
+  function exitSea() {
+    if (state.place !== 'sea') return;
+    if (state.boatRun) {
+      try { if (state.boatRun.dispose) state.boatRun.dispose(); } catch (e) { /* ignore */ }
+      state.boatRun = null;
+    }
+    state.place = 'island';
+    document.body.classList.remove('in-sea');
+    seaTouch.left = false;
+    seaTouch.right = false;
+    seaDrag = null;
+    if (state.char) state.char.setVisible(true);
+    var bs = SF.BoatLogic && state.world && state.world.pierSeat ? SF.BoatLogic.boardingSpot(state.world.pierSeat) : null;
+    if (bs && state.world) {
+      var h = state.world.heightAt(bs.x, bs.z);
+      if (h >= 0) {
+        state.pos.set(bs.x, 0, bs.z);
+        state.prevX = bs.x;
+        state.prevZ = bs.z;
+        state.feetY = h;
+        state.floorY = h;
+        state.grounded = true;
+        state.vy = 0;
+        state.speed = 0;
+        state.moving = false;
+        state.velx = 0;
+        state.velz = 0;
+        state.yaw = bs.yaw;
+        state.lastSafe = { x: bs.x, z: bs.z, y: h };
+        state.lastIsland = islandIndexOf(bs.x, bs.z);
+        if (state.char) state.char.reset(state.pos, h, state.yaw);
+      }
+    }
+    state.camReady = false;
+    state.interact = null;
+    state.hintText = '';
+    refreshHint(true);
+    SF.Audio.sfx('ui');
+    toast('回到小岛啦～');
+  }
+  function updateSeaRun(dt) {
+    var br = state.boatRun;
+    if (!br) { exitSea(); return; }
+    var ev = br.update(dt, { x: seaAxis() });
+    if (ev && ev.length) {
+      for (var i = 0; i < ev.length; i++) {
+        var e = ev[i];
+        if (!e) continue;
+        if (e.type === 'pickup') {
+          if (e.kind === 'wood') {
+            state.wood += 1;
+            SF.Audio.sfx('pickup');
+            floater('漂流木 +1', e.x, 1.2, -e.d, 'star');
+          } else {
+            var rw = SF.BoatLogic.rollBottle(Math.random);
+            if (rw && state.cozy && state.cozy.grant) {
+              state.cozy.grant(rw.type, rw.id, rw.n || 1);
+              syncCozySave();
+              updateCollectUI();
+            }
+            SF.Audio.sfx('pickup');
+            if (rw) toast('漂流瓶里是 ' + rw.label + '，记进图鉴啦');
+            floater('漂流瓶：' + (rw ? rw.label : '小礼物'), e.x, 1.25, -e.d, 'star');
+          }
+        } else if (e.type === 'hit') {
+          SF.Audio.sfx('land');
+          floater('duang！', e.x, 1.1, -e.d);
+        } else if (e.type === 'finish') {
+          SF.Audio.sfx('win');
+          toast('到岸啦！这一趟捡了 木头×' + e.collected.wood + '、漂流瓶×' + e.collected.bottle);
+        }
+      }
+    }
+    updateSeaHud();
+    state.hintText = '';
+    refreshHint(false);
+  }
+
   // ---------- 状态 ----------
   var state = {
     phase: 'boot', // menu | playing | won_pending | won
@@ -564,8 +719,9 @@
     lastIsland: -1,
     landing: null,
     duangPower: false,
-    place: 'island', // island | interior
+    place: 'island', // island | interior | sea
     interior: null,
+    boatRun: null,
     house: null,
     blueprintOpen: false
   };
@@ -717,10 +873,12 @@
     return state.world ? state.world.heightAt(x, z) : SF.WATER;
   };
 
-  var keys = new Set();
+var keys = new Set();
   var activePointers = new Map();
   var joy = { id: null, x: 0, y: 0, mag: 0, on: false, cx: 0, cy: 0, radius: 24 };
-  var actHold = { id: null, on: false };
+var actHold = { id: null, on: false };
+var seaTouch = { left: false, right: false };
+var seaDrag = null;
   var raycaster = new THREE.Raycaster();
   var ndc = new THREE.Vector2();
   var clock = new THREE.Clock();
@@ -755,6 +913,7 @@
     state.place = 'island';
     state.blueprintOpen = false;
     document.body.classList.remove('in-interior');
+    document.body.classList.remove('in-sea');
     if (!state.char) {
       state.char = SF.createCharacter(scene, heightAtCurrent);
       bindCharFootLand();
@@ -817,6 +976,10 @@
     state.place = 'island';
     state.blueprintOpen = false;
     document.body.classList.remove('in-interior');
+    document.body.classList.remove('in-sea');
+    seaTouch.left = false;
+    seaTouch.right = false;
+    seaDrag = null;
     state.time = 0;
     state.tod = 0.24;
     state.stars = 0;
@@ -896,6 +1059,7 @@
   function backToMenu() {
     closeMenu();
     if (state.place === 'interior') exitInterior();
+    if (state.place === 'sea') exitSea();
     state.blueprintOpen = false;
     var bpEl = $('overlayBlueprint');
     if (bpEl) bpEl.classList.add('hidden');
@@ -995,7 +1159,8 @@
   function floater(text, x, y, z, cls) {
     var host = $('floaters');
     if (!host) return;
-    tmpV.set(x, y, z).project(camera);
+    var cam = (state.place === 'sea' && state.boatRun) ? state.boatRun.camera : camera;
+    tmpV.set(x, y, z).project(cam);
     if (tmpV.z > 1) return;
     var px = (tmpV.x * 0.5 + 0.5) * view.w;
     var py = (-tmpV.y * 0.5 + 0.5) * view.h;
@@ -1014,7 +1179,11 @@
     var lv = state.level;
     if (!lv) return;
     var h = '';
-    if (state.place === 'interior') {
+    if (state.place === 'sea') {
+      var bst = state.boatRun && state.boatRun.getState ? state.boatRun.getState() : null;
+      if (bst && bst.phase === 'finished') h = '到岸啦！按 E 或点这里回小岛';
+      else h = 'A/D 或左右按钮掌舵 · 躲开礁石，捡漂流物 · 按 E 回小岛';
+    } else if (state.place === 'interior') {
       h = state.interact ? state.interact.hint : '屋里暖暖的 · 点地走走，靠近床、收藏柜或门按 E';
     } else if (state.fishing) {
       var fs = state.cozy && state.cozy.fishState ? state.cozy.fishState() : 'wait';
@@ -1035,7 +1204,7 @@
         el.textContent = h;
         var bar = $('hintBar');
         if (bar) {
-          bar.classList.toggle('can-interact', !!(state.interact || state.cinema || state.fishing));
+          bar.classList.toggle('can-interact', !!(state.interact || state.cinema || state.fishing || state.place === 'sea'));
           bar.classList.remove('pop');
           void bar.offsetWidth;
           bar.classList.add('pop');
@@ -1083,6 +1252,11 @@
       return;
     }
     if (state.paused) return;
+    if (state.place === 'sea') {
+      keys.add(e.code);
+      if (e.code === 'KeyE' && !e.repeat) exitSea();
+      return;
+    }
     if (state.place === 'interior') {
       keys.add(e.code);
       if (e.code === 'KeyE' && !e.repeat && state.interact) doInteract();
@@ -1128,6 +1302,9 @@
     keys.clear();
     resetJoy();
     resetActHold();
+    seaTouch.left = false;
+    seaTouch.right = false;
+    seaDrag = null;
     if (state.charging) cancelCharge();
   });
 
@@ -1321,7 +1498,7 @@
     var hintBarEl = $('hintBar');
     if (hintBarEl) hintBarEl.addEventListener('click', function () {
       if (state.phase === 'playing' && !state.paused &&
-        (state.cinema || state.interact || state.fishing)) doInteract();
+        (state.cinema || state.interact || state.fishing || state.place === 'sea')) doInteract();
     });
     $('muteBtn').addEventListener('click', function () {
       state.save.muted = !state.save.muted;
@@ -1347,6 +1524,31 @@
       SF.Audio.sfx('ui');
       backToMenu();
     });
+    function bindSeaHold(btn, key) {
+      if (!btn) return;
+      btn.addEventListener('pointerdown', function (e) {
+        e.preventDefault();
+        SF.Audio.init();
+        try { btn.setPointerCapture(e.pointerId); } catch (err) { /* 合成事件 */ }
+        seaTouch[key] = true;
+        btn.classList.add('on');
+      });
+      function up(e) {
+        if (e) e.preventDefault();
+        seaTouch[key] = false;
+        btn.classList.remove('on');
+      }
+      btn.addEventListener('pointerup', up);
+      btn.addEventListener('pointercancel', up);
+      btn.addEventListener('lostpointercapture', up);
+    }
+    bindSeaHold($('seaLeft'), 'left');
+    bindSeaHold($('seaRight'), 'right');
+    var seaExitBtn = $('seaExitBtn');
+    if (seaExitBtn) seaExitBtn.addEventListener('click', function () {
+      SF.Audio.sfx('ui');
+      if (state.place === 'sea') exitSea();
+    });
   }
 
   function syncMenuMuteText() {
@@ -1361,6 +1563,10 @@
       if (e.button === 2) return;
       try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* 合成事件 */ }
       var lp = toLogical(e.clientX, e.clientY);
+      if (state.place === 'sea') {
+        seaDrag = { id: e.pointerId, dir: lp.x < view.w * 0.5 ? -1 : 1 };
+        return;
+      }
       activePointers.set(e.pointerId, {
         id: e.pointerId,
         startX: lp.x,
@@ -1379,6 +1585,13 @@
       }
     });
     canvas.addEventListener('pointermove', function (e) {
+      if (state.place === 'sea') {
+        if (seaDrag && seaDrag.id === e.pointerId) {
+          var lps = toLogical(e.clientX, e.clientY);
+          seaDrag.dir = lps.x < view.w * 0.5 ? -1 : 1;
+        }
+        return;
+      }
       var p = activePointers.get(e.pointerId);
       if (!p) return;
       var lp = toLogical(e.clientX, e.clientY);
@@ -1405,6 +1618,11 @@
       }
     });
     function endPointer(e) {
+      if (seaDrag && seaDrag.id === e.pointerId) {
+        seaDrag = null;
+        try { canvas.releasePointerCapture(e.pointerId); } catch (err) { /* 已经松开 */ }
+        return;
+      }
       var p = activePointers.get(e.pointerId);
       if (!p) return;
       activePointers.delete(e.pointerId);
@@ -1416,12 +1634,13 @@
     }
     canvas.addEventListener('pointerup', endPointer);
     canvas.addEventListener('pointercancel', function (e) {
+      if (seaDrag && seaDrag.id === e.pointerId) seaDrag = null;
       activePointers.delete(e.pointerId);
       if (activePointers.size < 2) state.pinch = null;
     });
     canvas.addEventListener('wheel', function (e) {
       e.preventDefault();
-      if (state.place === 'interior') return;
+      if (state.place !== 'island') return;
       state.cam.dist = clamp(state.cam.dist + e.deltaY * 0.0022, 3.0, 12);
     }, { passive: false });
     canvas.addEventListener('contextmenu', function (e) { e.preventDefault(); });
@@ -1433,6 +1652,7 @@
       if (state.interior) state.interior.tap(lp, view.w, view.h);
       return;
     }
+    if (state.place === 'sea') return;
     if (state.cinema) { doInteract(); return; }
     if (state.fishing) { doInteract(); return; }
     // lp 已是逻辑视口坐标（整页旋转时 canvas 仍铺满逻辑视口）
@@ -1804,6 +2024,16 @@
       var d = Math.hypot(state.pos.x - ex, state.pos.z - ez);
       if (d < bestD) { bestD = d; best = { type: 'pier', hint: '在栈桥边看会儿海 · 按 E 或点这里' }; }
     }
+    if (SF.BoatLogic && SF.BoatLogic.boardingSpot) {
+      var bsp = SF.BoatLogic.boardingSpot(p);
+      if (bsp) {
+        var db = Math.hypot(state.pos.x - bsp.x, state.pos.z - bsp.z);
+        if (db < bestD) {
+          bestD = db;
+          best = { type: 'boat', hint: '解开小船 · 顺风出海冲一段 · 按 E 或点这里' };
+        }
+      }
+    }
     var h = state.world.horsePos;
     if (h) {
       var dh = Math.hypot(state.pos.x - h.x, state.pos.z - h.z);
@@ -1908,6 +2138,7 @@
 
   function doInteract() {
     if (state.phase !== 'playing' || state.paused || state.dying > 0) return;
+    if (state.place === 'sea') { exitSea(); return; }
     if (state.place === 'interior') {
       var iti = state.interact;
       if (!iti) return;
@@ -1940,6 +2171,7 @@
     var it = state.interact;
     if (!it) return;
     if (it.type === 'pier') enterCinema();
+    else if (it.type === 'boat') enterSea();
     else if (it.type === 'horse') {
       state.world.rockHorse();
       SF.Audio.sfx('squeak');
@@ -2510,6 +2742,12 @@
       requestAnimationFrame(frame);
       return;
     }
+    if (state.place === 'sea') {
+      updateSeaRun(rawDt);
+      drawFrame();
+      requestAnimationFrame(frame);
+      return;
+    }
     var dt = rawDt;
     if (state.hitstop > 0) {
       state.hitstop -= rawDt;
@@ -2620,6 +2858,7 @@
     camera.aspect = view.w / view.h;
     camera.updateProjectionMatrix();
     if (state.interior) state.interior.resize(view.w / view.h);
+    if (state.boatRun) state.boatRun.resize(view.w / view.h);
     renderer.setSize(view.w, view.h);
     resetJoy();
   }
@@ -2657,6 +2896,7 @@
     teleport: function (x, z) {
       if (!state.world) return false;
       if (state.place === 'interior') exitInterior();
+      if (state.place === 'sea') exitSea();
       var h = state.world.heightAt(x, z);
       if (h < 0) return false;
       state.pos.x = x; state.pos.z = z;
@@ -2718,7 +2958,8 @@
         decor: state.world && state.world.decorCounts ? { mushroom: state.world.decorCounts.mushroom, sign: state.world.decorCounts.sign } : null,
         terrain: state.world && state.level ? SF.terrainHeight(state.level, state.pos.x, state.pos.z) : -999,
         cozy: state.cozy && state.cozy.getState ? state.cozy.getState() : null,
-        airdrop: state.airdrop && state.airdrop.getState ? state.airdrop.getState() : null
+        airdrop: state.airdrop && state.airdrop.getState ? state.airdrop.getState() : null,
+        boat: state.boatRun && state.boatRun.getState ? state.boatRun.getState() : null
       };
     },
     getSave: function () { return JSON.parse(JSON.stringify(state.save)); },
@@ -2735,7 +2976,8 @@
         garden: state.cozy && state.cozy.spots ? state.cozy.spots().garden : [],
         fishing: state.cozy && state.cozy.spots ? state.cozy.spots().fishing : null,
         base: state.cozy && state.cozy.spots ? state.cozy.spots().base : null,
-        house: state.house && state.house.spots ? state.house.spots() : null
+        house: state.house && state.house.spots ? state.house.spots() : null,
+        boat: SF.BoatLogic && state.world ? SF.BoatLogic.boardingSpot(state.world.pierSeat) : null
       };
     },
     cozySpots: function () { return state.cozy && state.cozy.spots ? state.cozy.spots() : null; },
@@ -2761,6 +3003,11 @@
     interiorState: function () { return state.interior && state.interior.getState ? state.interior.getState() : null; },
     interiorWalkTo: function (id) { return state.interior && state.interior.walkToSpot ? state.interior.walkToSpot(id) : false; },
     interiorTap: function (x, y) { return state.interior && state.interior.tap ? state.interior.tap({ x: x, y: y }, view.w, view.h) : null; },
+    enterBoat: function () { return enterSea(); },
+    exitBoat: function () { exitSea(); },
+    boatState: function () { return state.boatRun && state.boatRun.getState ? state.boatRun.getState() : null; },
+    boatPut: function (lane, dist) { return state.boatRun && state.boatRun.debugPut ? state.boatRun.debugPut(lane, dist) : null; },
+    boatSpots: function () { return SF.BoatLogic && state.world ? SF.BoatLogic.boardingSpot(state.world.pierSeat) : null; },
     giveCrop: function (id, n) {
       var c = Number(n) || 1;
       if (state.cozy && state.cozy.grant) state.cozy.grant('crop', id, c);

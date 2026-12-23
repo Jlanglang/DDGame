@@ -25,12 +25,20 @@
     STEP_DIP: 0.016,        // 走路每一步身体小下沉
     // 神奇果（duang 果）：吃了之后不管走不走都一直duang（只改视觉，不改步速/跳力）
     GAIT_HZ: 1.0,           // 一直duang 的频率（每秒上下起伏次数；慢一点才软乎乎）
-    GAIT_HOP: 0.18,         // 整个角色直上直下的弹起高度（角色局部单位×CHAR_SCALE）
-    GAIT_STEP_SQUASH: 0.18, // 身体压扁量（与身体主弹簧叠加；要肉眼可见地压扁）
+    GAIT_HOP: 0.24,         // 整个角色直上直下的弹起高度（角色局部单位×CHAR_SCALE；2026-12-23 按参考视频放大一档）
+    GAIT_STEP_SQUASH: 0.26, // 身体压扁量（与身体主弹簧叠加；要肉眼可见地压扁）
     GAIT_STEP_BOOST: 1.6,   // 踩地瞬间压扁/下沉额外放大
     GAIT_BLEND_HZ: 10,      // 开关混入/淡出速度
-    GAIT_SQUASH_MIN: -0.20,
-    GAIT_SQUASH_MAX: 0.22,
+    GAIT_SQUASH_MIN: -0.24,
+    GAIT_SQUASH_MAX: 0.28,
+    // 参考视频（邦友的酒DJ）：拉伸-压扁的果冻弹 + 头发/帽/包/围巾慢半拍跟晃（只加竖直方向，不加左右）
+    GAIT_HEAD_LAG: 0.016,   // 头比身体晚一点落下的竖直滞后
+    GAIT_HEAD_NOD: 0.10,    // 点头幅度
+    GAIT_HAT_BOB: 0.035,    // 帽子上下滞后
+    GAIT_PACK_BOB: 0.026,   // 背包上下滞后
+    GAIT_SCARF_AMP: 0.22,   // 围巾尾巴甩动
+    GAIT_AHOGE_AMP: 0.17,   // 呆毛甩动
+    GAIT_ARM_AMP: 0.20,     // 手臂随弹跳摆
     AIR_VY_GAIN: 0.018,     // 空中按 vy 拉伸/压缩
     AIR_STRETCH_MAX: 0.075,
     AIR_SQUASH_MAX: 0.06,
@@ -852,17 +860,17 @@
       body.scale.set(1 + jg * 0.5, 1 - jg, 1 + jg * 0.5);
       // 头部
       var breath = Math.sin(state.time * 2.1) * 0.006;
-      head.position.set(headLagX, 0.38 + breath + headS.x, headLagZ);
-      head.rotation.x = windAmt * (-0.10) + strikeAmt * 0.18 + headNod.x + Math.sin(gaitPhase + 0.6) * 0.06 * gaitRun;
+      head.position.set(headLagX, 0.38 + breath + headS.x + Math.sin(gaitPhase - 0.5) * DUANG.GAIT_HEAD_LAG * gaitRun, headLagZ);
+      head.rotation.x = windAmt * (-0.10) + strikeAmt * 0.18 + headNod.x + Math.sin(gaitPhase + 0.6) * DUANG.GAIT_HEAD_NOD * gaitRun;
       bodyLean = THREE.MathUtils.damp(bodyLean, THREE.MathUtils.clamp(state.speed * 0.03 + dip * 0.22, 0, 0.3), 8, dt);
       bob.rotation.x = bodyLean + chopLean;
       bob.position.y = hopS.x;
       // 附件：慢半拍跟着弹（相对根节点的小位移/小角度，弹簧回正）
-      hatRig.position.set(0, hatS.x, 0);
+      hatRig.position.set(0, hatS.x + Math.sin(gaitPhase - 0.4) * DUANG.GAIT_HAT_BOB * gaitRun, 0);
       hatRig.rotation.x = hatTilt.x;
-      packRig.position.set(0, packS.x, 0);
+      packRig.position.set(0, packS.x + Math.sin(gaitPhase - 0.7) * DUANG.GAIT_PACK_BOB * gaitRun, 0);
       packRig.rotation.x = packTilt.x;
-      ahogeRig.rotation.x = ahogeX.x + Math.sin(state.time * 1.9) * 0.02 + Math.sin(gaitPhase + 0.5) * 0.10 * gaitRun;
+      ahogeRig.rotation.x = ahogeX.x + Math.sin(state.time * 1.9) * 0.02 + Math.sin(gaitPhase + 0.5) * DUANG.GAIT_AHOGE_AMP * gaitRun;
       ahogeRig.rotation.z = ahogeZ.x + Math.sin(state.time * 2.4 + 0.4) * 0.025;
       armL.position.set(-0.27, 0.08, 0.02);
       armR.position.set(0.27, 0.08, 0.02);
@@ -932,8 +940,8 @@
       });
       if (state.holdingAxe) {
         armR.rotation.z = 0.42 + windAmt * (style === 1 ? 0.46 : 0.16) - strikeAmt * (style === 1 ? 0.02 : 0.08);
-        armR.rotation.x = armX + swingR * 0.3 - lift - Math.abs(gs) * 0.10 * gaitRun;
-        armL.rotation.x = armL.userData.restX + swingL - lift + windAmt * (-0.62) + strikeAmt * 1.35 - Math.abs(gs) * 0.16 * gaitRun;
+        armR.rotation.x = armX + swingR * 0.3 - lift - Math.abs(gs) * DUANG.GAIT_ARM_AMP * 0.7 * gaitRun;
+        armL.rotation.x = armL.userData.restX + swingL - lift + windAmt * (-0.62) + strikeAmt * 1.35 - Math.abs(gs) * DUANG.GAIT_ARM_AMP * gaitRun;
         armL.rotation.z = armL.userData.side * 0.18 - windAmt * 0.26 + strikeAmt * 0.12;
       } else if (state.charging) {
         [armL, armR].forEach(function (arm) {
@@ -943,8 +951,8 @@
       } else {
         armL.rotation.z = armL.userData.side * 0.18;
         armR.rotation.z = armR.userData.side * 0.18;
-        armL.rotation.x = armL.userData.restX + swingL - lift - Math.abs(gs) * 0.16 * gaitRun;
-        armR.rotation.x = armR.userData.restX + swingR - lift - Math.abs(gs) * 0.16 * gaitRun;
+        armL.rotation.x = armL.userData.restX + swingL - lift - Math.abs(gs) * DUANG.GAIT_ARM_AMP * gaitRun;
+        armR.rotation.x = armR.userData.restX + swingR - lift - Math.abs(gs) * DUANG.GAIT_ARM_AMP * gaitRun;
       }
 
       // 挥砍拖尾
@@ -957,7 +965,7 @@
       // 围巾随风飘 + duang 滞后（在原有摆动上叠自己的 spring）
       scarfTail.position.y = 0.16 + scarfLift.x;
       scarfTail.rotation.x = 0.25 + Math.sin(state.time * 2.6) * 0.08 + Math.min(0.25, state.speed * 0.02) + scarfX.x +
-        gaitRun * Math.sin(gaitPhase + 0.7) * 0.14;
+        gaitRun * Math.sin(gaitPhase + 0.7) * DUANG.GAIT_SCARF_AMP;
       scarfTail.rotation.z = -0.2 + Math.sin(state.time * 3.3 + 0.6) * 0.07 + scarfZ.x;
 
       // 蓄力环

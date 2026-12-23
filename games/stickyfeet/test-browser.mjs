@@ -90,6 +90,8 @@ function smallButtons(page, selector) {
   return page.evaluate((selector) => {
     const small = [];
     document.querySelectorAll(selector).forEach((b) => {
+      const cs = getComputedStyle(b);
+      if (cs.display === 'none' || b.getClientRects().length === 0) return;
       const r = b.getBoundingClientRect();
       if (r.width < 44 || r.height < 44) small.push((b.id || b.tagName) + ':' + Math.round(r.width) + 'x' + Math.round(r.height));
     });
@@ -154,11 +156,12 @@ check('没有三关 / 旧自由岛入口 DOM（#freeRoamBtn / .level-card / #lev
 check('没有旧关卡 HUD / 结算 DOM（#questCard / #timer / #overlayWin）', !startDom.questCard && !startDom.timer && !startDom.overlayWin);
 check('桌面不显示横竖屏切换按钮', await page.evaluate(() => getComputedStyle(document.getElementById('orientBtn')).display === 'none'));
 const scriptSrcs = await page.evaluate(() => Array.from(document.scripts).map((s) => s.getAttribute('src') || ''));
-check('脚本版本 ?v=17，且含 src/cozy.js?v=17 / src/airdrop.js?v=17 / src/house.js?v=17',
-  scriptSrcs.some((s) => /src\/cozy\.js\?v=17$/.test(s)) &&
-  scriptSrcs.some((s) => /src\/airdrop\.js\?v=17$/.test(s)) &&
-  scriptSrcs.some((s) => /src\/house\.js\?v=17$/.test(s)) &&
-  scriptSrcs.filter((s) => /\?v=17$/.test(s)).length >= 8,
+check('脚本版本 ?v=18，且含 src/cozy.js?v=18 / src/airdrop.js?v=18 / src/house.js?v=18 / src/boat.js?v=18',
+  scriptSrcs.some((s) => /src\/cozy\.js\?v=18$/.test(s)) &&
+  scriptSrcs.some((s) => /src\/airdrop\.js\?v=18$/.test(s)) &&
+  scriptSrcs.some((s) => /src\/house\.js\?v=18$/.test(s)) &&
+  scriptSrcs.some((s) => /src\/boat\.js\?v=18$/.test(s)) &&
+  scriptSrcs.filter((s) => /\?v=18$/.test(s)).length >= 9,
   scriptSrcs.filter(Boolean).join(' '));
 
 await page.locator('#startFreeBtn').click();
@@ -409,6 +412,14 @@ const duangNear = await waitFor(async () => (await getState()).interact === 'dua
 check('去营地路上的神奇果可互动', duangNear, 'interact=' + (await getState()).interact + ' hint=' + (await page.locator('#hintText').textContent()));
 await api('interact');
 check('吃下神奇果获得 duang 力量', (await getState()).duangPower === true);
+const gaitCfg = await page.evaluate(() => ({
+  hop: window.SF.CHAR_DUANG.GAIT_HOP,
+  sq: window.SF.CHAR_DUANG.GAIT_STEP_SQUASH,
+  head: window.SF.CHAR_DUANG.GAIT_HEAD_LAG,
+  hat: window.SF.CHAR_DUANG.GAIT_HAT_BOB
+}));
+check('duang 参考视频放大档生效（hop 0.24 / squash 0.26 / 头帽滞后）',
+  gaitCfg.hop === 0.24 && gaitCfg.sq === 0.26 && gaitCfg.head > 0 && gaitCfg.hat > 0, JSON.stringify(gaitCfg));
 const idleDuang = await waitFor(async () => {
   const cs = await api('charState');
   return !!(cs.duang && cs.duang.power > 0.8 && Math.abs(cs.duang.squash) > 0.04);
@@ -974,6 +985,7 @@ await api('closeBlueprint');
 await api('giveWood', 9);
 await api('giveCrop', 'carrot', 2);
 await api('giveCrop', 'strawberry', 2);
+await api('giveCrop', 'pumpkin', 2);
 await api('openBlueprint');
 await waitFor(async () => (await getState()).blueprintOpen === true, 3000, '备料后重开图纸');
 const bpLack1 = await page.locator('#bpList .bp-card.lack').count();
@@ -1093,6 +1105,159 @@ const hSpots3 = await api('houseSpots');
 check('换图纸后房子门口/图纸桌仍可互动', !!(hSpots3.door && hSpots3.table),
   JSON.stringify(hSpots3));
 
+// ============================================================
+// P3-C 出海小支线
+// ============================================================
+console.log('\n== 5c. P3-C 出海小支线：小船出海 / 掌舵 / 漂流物 / 撞礁 / 到岸 / 回岛 ==');
+const bSpots = await api('freeSpots');
+check('栈桥边一直有上船点（freeSpots().boat）',
+  !!(bSpots.boat && typeof bSpots.boat.x === 'number' && typeof bSpots.boat.z === 'number'), JSON.stringify(bSpots.boat));
+const bSpotOk = await page.evaluate(({ x, z }) => {
+  const S = window.__sticky;
+  const sp = S.freeSpots();
+  const p = sp.pier;
+  const entry = { x: p.x - p.dirx * 3.0, z: p.z - p.dirz * 3.0 };
+  return S.terrainHeight(x, z) === 0 && Math.hypot(x - sp.fishing.x, z - sp.fishing.z) > 2.5 &&
+    Math.hypot(x - entry.x, z - entry.z) > 2.0;
+}, bSpots.boat);
+check('上船点在陆地、与钓鱼点/看海入口不抢互动（>2m）', bSpotOk);
+await api('teleport', bSpots.boat.x, bSpots.boat.z);
+const boatNear = await waitFor(async () => (await getState()).interact === 'boat', 5000, '栈桥边小船互动');
+check('走到小船上船点出现 boat 互动', boatNear,
+  'interact=' + (await getState()).interact + ' hint=' + (await page.locator('#hintText').textContent()));
+await page.locator('#hintBar').click();
+const inSea = await waitFor(async () => (await getState()).place === 'sea', 4000, '点提示条上船出海');
+const bSt = await getState();
+check('上船出海：place=sea、body.in-sea、船在跑',
+  inSea && !!bSt.boat && bSt.boat.phase === 'running' &&
+  await page.evaluate(() => document.body.classList.contains('in-sea')),
+  JSON.stringify({ place: bSt.place, boat: bSt.boat && bSt.boat.phase }));
+const seaDom = await page.evaluate(() => ({
+  hidden: ['freeCard', 'stickyBar', 'actions', 'topRight'].every((id) => getComputedStyle(document.getElementById(id)).display === 'none'),
+  hud: getComputedStyle(document.getElementById('seaHud')).display !== 'none',
+  dist: document.getElementById('seaDist').textContent,
+  loot: document.getElementById('seaLoot').textContent,
+  hint: document.getElementById('hintText').textContent,
+  controls: getComputedStyle(document.getElementById('seaControls')).display
+}));
+check('出海收起岛上 HUD、显示航程/漂流物/回岛；桌面不显示左右舵按钮',
+  seaDom.hidden && seaDom.hud && seaDom.dist.includes('航程') && seaDom.loot.includes('漂流物') &&
+  seaDom.hint.includes('掌舵') && seaDom.controls === 'none', JSON.stringify(seaDom));
+
+// 桌面键盘掌舵
+await api('boatPut', 0, 4);
+await sleep(120);
+let laneA = (await api('boatState')).lane;
+await page.keyboard.down('KeyD');
+const steerR = await waitFor(async () => {
+  const b = await api('boatState');
+  return b && b.lane > laneA + 0.4;
+}, 3000, '按 D 掌舵右移');
+await page.keyboard.up('KeyD');
+check('键盘 D 右打方向：lane 右移', steerR, 'lane ' + laneA + ' → ' + (await api('boatState')).lane);
+
+// 画布按住右半边（鼠标/触摸同一条路）
+await api('boatPut', 0, 4);
+await sleep(120);
+laneA = (await api('boatState')).lane;
+await page.mouse.move(980, 420);
+await page.mouse.down();
+const steerDrag = await waitFor(async () => {
+  const b = await api('boatState');
+  return b && b.lane > laneA + 0.4;
+}, 3000, '按住画布右半边右移');
+await page.mouse.up();
+check('画布按住右半边掌舵（鼠标/触摸同一路）', steerDrag, 'lane ' + laneA + ' → ' + (await api('boatState')).lane);
+
+// 漂流木
+let bk = await api('boatState');
+let woodItem = bk.items.find((it) => !it.taken && it.kind === 'wood');
+let woodC0 = (await getState()).boat.collected.wood;
+let woodState0 = (await getState()).wood;
+await api('boatPut', woodItem.x, woodItem.d - 0.25);
+const woodPick = await waitFor(async () => {
+  const q = await getState();
+  return q.boat && q.boat.collected.wood > woodC0;
+}, 3000, '捡漂流木');
+const afterWood = await getState();
+check('漂流木：pickup → 木头 +1、collected.wood+1、HUD 更新',
+  woodPick && afterWood.wood === woodState0 + 1 && afterWood.boat.collected.wood === woodC0 + 1 &&
+  (await page.locator('#seaLoot').textContent()).includes('木' + afterWood.boat.collected.wood),
+  JSON.stringify({ wood: woodState0 + '→' + afterWood.wood, collected: afterWood.boat.collected }));
+
+// 漂流瓶
+bk = await api('boatState');
+let bottleItem = bk.items.find((it) => !it.taken && it.kind === 'bottle');
+let bottleC0 = (await getState()).boat.collected.bottle;
+let bag0 = await getState();
+let total0 = sumVals(bag0.cozy.crops) + sumVals(bag0.cozy.fish);
+await api('boatPut', bottleItem.x, bottleItem.d - 0.25);
+const bottlePick = await waitFor(async () => {
+  const q = await getState();
+  return q.boat && q.boat.collected.bottle > bottleC0;
+}, 3000, '捡漂流瓶');
+await sleep(180);
+const afterBottle = await getState();
+const total1 = sumVals(afterBottle.cozy.crops) + sumVals(afterBottle.cozy.fish);
+const saveBottle = await api('getSave');
+check('漂流瓶：pickup → collected.bottle+1、随机菜/鱼入账并存档',
+  bottlePick && afterBottle.boat.collected.bottle === bottleC0 + 1 && total1 === total0 + 1 &&
+  !!saveBottle.cozy &&
+  (sumVals(saveBottle.cozy.crops || {}) + sumVals(saveBottle.cozy.fish || {})) === total1,
+  JSON.stringify({ bottle: bottleC0 + '→' + afterBottle.boat.collected.bottle, bag: total0 + '→' + total1 }));
+
+// 撞礁石：不扣血不失败、弹开、减速、短暂无敌
+bk = await api('boatState');
+const obs0 = bk.obstacles[0];
+const hits0 = bk.hits;
+await api('boatPut', obs0.x, obs0.d - 0.9);
+const hitOk = await waitFor(async () => {
+  const b = await api('boatState');
+  return b && b.hits > hits0;
+}, 4000, '撞礁石');
+await sleep(100);
+const afterHit = await api('boatState');
+check('撞礁石：hits+1、被弹开、仍是 running（不失败）',
+  hitOk && afterHit.hits === hits0 + 1 && afterHit.phase === 'running' &&
+  (Math.abs(afterHit.lane - obs0.x) > obs0.r + 0.2 || Math.abs(afterHit.lane) >= 4.5),
+  JSON.stringify({ hits: hits0 + '→' + afterHit.hits, lane: afterHit.lane, obsX: obs0.x }));
+
+// 到终点
+const runLen = await page.evaluate(() => window.SF.BoatLogic.RUN_LENGTH);
+await api('boatPut', 0, runLen - 0.6);
+const finOk = await waitFor(async () => {
+  const b = await api('boatState');
+  return b && b.phase === 'finished';
+}, 4000, '到浮标终点');
+const finSt = await getState();
+check('到终点：phase=finished、HUD/提示条改「到岸」',
+  finOk && finSt.boat.phase === 'finished' && finSt.boat.dist === runLen &&
+  (await page.locator('#seaDist').textContent()).includes('到岸') &&
+  (await page.locator('#hintText').textContent()).includes('到岸'),
+  JSON.stringify({ dist: finSt.boat.dist, distText: await page.locator('#seaDist').textContent() }));
+
+// 按 E 回岛
+await page.keyboard.press('KeyE');
+const backOk = await waitFor(async () => (await getState()).place === 'island', 4000, '按 E 回小岛');
+const backSt = await getState();
+const backDom = await page.evaluate(() => ({
+  cls: document.body.classList.contains('in-sea'),
+  seaHud: getComputedStyle(document.getElementById('seaHud')).display,
+  freeCard: getComputedStyle(document.getElementById('freeCard')).display
+}));
+check('按 E 回岛：place=island、人回到上船点、海面 HUD 收起、岛上 HUD 恢复',
+  backOk && !backDom.cls && backDom.seaHud === 'none' && backDom.freeCard !== 'none' &&
+  backSt.boat === null && Math.hypot(backSt.pos.x - bSpots.boat.x, backSt.pos.z - bSpots.boat.z) < 0.2,
+  JSON.stringify({ pos: backSt.pos, boat: backSt.boat, dom: backDom }));
+
+// 再出一次海，用【回岛】按钮退出（触屏路径）
+await api('enterBoat');
+const inSea2 = await waitFor(async () => (await getState()).place === 'sea', 4000, '再次出海');
+await page.locator('#seaExitBtn').click();
+const back2 = await waitFor(async () => (await getState()).place === 'island', 4000, '点回岛按钮回岛');
+check('海面【回岛】按钮也能回岛（place=island、boat=null）',
+  inSea2 && back2 && (await getState()).boat === null);
+
 await page.close();
 
 // ============================================================
@@ -1190,6 +1355,43 @@ const mColClosed = await M.waitFor(async () => {
   return q.collectOpen === false && q.paused === false;
 }, 4000, '竖屏关闭图鉴');
 check('竖屏图鉴能关上并恢复游戏', mColOpen && mColClosed && await mpage.locator('#overlayCollect').isHidden());
+
+// P3-C 出海小支线（触屏）：提示条上船 → 左右舵按钮 → 回岛
+const mSeaSpot = await mpage.evaluate(() => window.__sticky.freeSpots().boat);
+await M.call('teleport', mSeaSpot.x, mSeaSpot.z);
+const mBoatNear = await M.waitFor(async () => (await M.state()).interact === 'boat', 6000, '竖屏靠近小船上船点');
+if (mBoatNear) await mpage.locator('#hintBar').tap();
+const mInSea = await M.waitFor(async () => (await M.state()).place === 'sea', 5000, '竖屏点提示条出海');
+const mSeaUi = await mpage.evaluate(() => {
+  const g = (id) => {
+    const el = document.getElementById(id);
+    const r = el.getBoundingClientRect();
+    return { x: r.x, y: r.y, r: r.right, b: r.bottom, w: r.width, h: r.height, display: getComputedStyle(el).display };
+  };
+  return { hud: g('seaHud'), controls: g('seaControls'), left: g('seaLeft'), right: g('seaRight'), exit: g('seaExitBtn'), hint: g('hintBar'), orient: g('orientBtn') };
+});
+check('竖屏出海：左右舵按钮出现且 ≥44px、海面 HUD 在',
+  mInSea && mSeaUi.controls.display === 'flex' && mSeaUi.hud.display === 'flex' &&
+  mSeaUi.left.w >= 44 && mSeaUi.left.h >= 44 && mSeaUi.right.w >= 44 && mSeaUi.right.h >= 44 &&
+  mSeaUi.exit.w >= 44 && mSeaUi.exit.h >= 44, JSON.stringify(mSeaUi));
+const mSeaPairs = overlapPairs({ hintBar: mSeaUi.hint, seaHud: mSeaUi.hud, orientBtn: mSeaUi.orient, seaControls: mSeaUi.controls });
+check('竖屏出海：海面 HUD / 提示条 / 切屏按钮 / 舵按钮互不重叠', mSeaPairs.length === 0, mSeaPairs.join(', ') || 'ok');
+const mSeaSmall = await smallButtons(mpage, '#seaControls button, #seaHud button');
+check('竖屏出海按钮都 ≥44px', mSeaSmall.length === 0, mSeaSmall.join(', ') || 'ok');
+// 按住右舵按钮 → 船右移（合成 pointerdown/up，走真实按钮处理器）
+await M.call('boatPut', 0, 4);
+await sleep(150);
+const mB0 = await M.call('boatState');
+await mpage.locator('#seaRight').dispatchEvent('pointerdown', { pointerId: 41, pointerType: 'touch', isPrimary: true, button: 0 });
+const mSteer = await M.waitFor(async () => {
+  const b = await M.call('boatState');
+  return b && b.lane > mB0.lane + 0.25;
+}, 4000, '按住右舵按钮右移');
+await mpage.locator('#seaRight').dispatchEvent('pointerup', { pointerId: 41, pointerType: 'touch', isPrimary: true, button: 0 });
+check('竖屏按住右舵按钮能掌舵（船 lane 右移）', mSteer, 'lane ' + mB0.lane + ' → ' + (await M.call('boatState')).lane);
+await mpage.locator('#seaExitBtn').tap();
+const mBack = await M.waitFor(async () => (await M.state()).place === 'island', 4000, '竖屏点回岛');
+check('竖屏点【回岛】按钮回岛', mBack && (await M.state()).boat === null);
 await mctx.close();
 
 // ============================================================
@@ -1295,6 +1497,32 @@ await lpage.touchscreen.tap(422, 200);
 const cinemaTapOff = await L.waitFor(async () => (await L.state()).cinema === false, 4000, '横屏点屏幕起身');
 check('横屏看海点屏幕起身', cinemaTapOff);
 
+// 横屏出海：摇杆/舵按钮/HUD 不打架，点【回岛】能回来
+const lSeaSpot = await lpage.evaluate(() => window.__sticky.freeSpots().boat);
+await lpage.evaluate(({ x, z }) => window.__sticky.teleport(x, z), lSeaSpot);
+await L.waitFor(async () => (await L.state()).interact === 'boat', 5000, '横屏小船互动');
+await lpage.locator('#hintBar').tap();
+const lInSea = await L.waitFor(async () => (await L.state()).place === 'sea', 5000, '横屏出海');
+const lSeaRects = await rectsOf(lpage, ['seaHud', 'seaControls', 'hintBar', 'orientBtn', 'joy', 'freeCard', 'topRight']);
+const lSeaPairs = overlapPairs(lSeaRects);
+const lSeaDom = await lpage.evaluate(() => ({
+  hud: getComputedStyle(document.getElementById('seaHud')).display,
+  controls: getComputedStyle(document.getElementById('seaControls')).display,
+  joy: getComputedStyle(document.getElementById('joy')).display,
+  free: getComputedStyle(document.getElementById('freeCard')).display,
+  overflow: document.documentElement.scrollWidth <= window.innerWidth + 1,
+  hintTop: document.getElementById('hintBar').getBoundingClientRect().top
+}));
+const lSeaSmall = await smallButtons(lpage, '#seaControls button, #seaHud button');
+check('横屏出海：海面 HUD / 提示条 / 舵按钮 / 切屏按钮 / 摇杆互不重叠',
+  lInSea && lSeaPairs.length === 0 && lSeaDom.hud === 'flex' && lSeaDom.controls === 'flex' &&
+  lSeaDom.joy !== 'none' && lSeaDom.free === 'none' && lSeaDom.overflow,
+  JSON.stringify({ pairs: lSeaPairs, dom: lSeaDom }));
+check('横屏出海按钮都 ≥44px', lSeaSmall.length === 0, lSeaSmall.join(', ') || 'ok');
+await lpage.locator('#seaExitBtn').tap();
+const lSeaBack = await L.waitFor(async () => (await L.state()).place === 'island', 4000, '横屏点回岛');
+check('横屏点【回岛】回到小岛', lSeaBack && (await L.state()).boat === null);
+
 // 物理横屏：按钮可强制切竖屏（整页反向旋转）
 const lrot0 = await lpage.evaluate(() => ({
   cls: document.documentElement.className,
@@ -1354,6 +1582,8 @@ const oPairs = overlapPairs(olayout.rects);
 const oSmall = await opage.evaluate(() => {
   const small = [];
   document.querySelectorAll('#hud button, #orientBtn').forEach((b) => {
+    const cs = getComputedStyle(b);
+    if (cs.display === 'none' || b.getClientRects().length === 0) return;
     const r = b.getBoundingClientRect();
     if (Math.min(r.width, r.height) < 44) small.push((b.id || b.tagName) + ':' + Math.round(r.width) + 'x' + Math.round(r.height));
   });

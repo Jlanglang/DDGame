@@ -834,6 +834,80 @@
     html.sf-landscape-sm #topRight { gap: 3px; }
     html.sf-landscape-sm .sticky-cap { display: none; }
     html.sf-landscape-sm .preset { min-width: 50px; }
+    /* ---------- 出海小支线（P3-C）：收起岛上 HUD，只留航程条 + 左右掌舵 ---------- */
+    body.in-sea #freeCard,
+    body.in-sea #stickyBar,
+    body.in-sea #actions,
+    body.in-sea #topRight { display: none; }
+    #seaHud {
+      display: none;
+      position: absolute;
+      top: max(12px, env(safe-area-inset-top));
+      left: max(12px, env(safe-area-inset-left));
+      align-items: center;
+      gap: 6px;
+      pointer-events: none;
+      z-index: 6;
+    }
+    body.in-sea #seaHud { display: flex; }
+    #seaHud .pill { height: 38px; padding: 0 11px; font-size: 13px; pointer-events: auto; }
+    #seaDist { color: #1f6f78; }
+    #seaExitBtn {
+      height: 44px;
+      min-width: 44px;
+      padding: 0 13px;
+      border: 0;
+      border-radius: 999px;
+      background: var(--coral);
+      color: #fff;
+      font-size: 13px;
+      font-weight: 800;
+      box-shadow: var(--shadow);
+      pointer-events: auto;
+      touch-action: manipulation;
+    }
+    #seaExitBtn:active { transform: scale(0.95); }
+    #seaControls {
+      display: none;
+      position: absolute;
+      left: 50%;
+      bottom: calc(18px + env(safe-area-inset-bottom));
+      transform: translateX(-50%);
+      gap: 18px;
+      pointer-events: none;
+      z-index: 6;
+    }
+    html.sf-narrow body.in-sea #seaControls,
+    html.sf-landscape body.in-sea #seaControls { display: flex; }
+    #seaLeft, #seaRight {
+      width: 68px;
+      height: 68px;
+      border: 0;
+      border-radius: 50%;
+      background: var(--card);
+      box-shadow: var(--shadow);
+      color: var(--ink);
+      font-size: 24px;
+      font-weight: 900;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      pointer-events: auto;
+      touch-action: none;
+    }
+    #seaLeft.on, #seaRight.on { background: var(--amber); color: #fff; }
+    html.sf-narrow #seaHud { top: max(8px, env(safe-area-inset-top)); left: max(8px, env(safe-area-inset-left)); gap: 4px; }
+    html.sf-narrow #seaHud .pill { height: 34px; padding: 0 8px; font-size: 11.5px; }
+    html.sf-narrow #seaExitBtn { height: 44px; padding: 0 10px; font-size: 11.5px; }
+    html.sf-landscape body.in-sea #hintBar {
+      top: calc(max(8px, env(safe-area-inset-top)) + 50px);
+      left: max(10px, env(safe-area-inset-left));
+      right: calc(84px + env(safe-area-inset-right));
+    }
+    html.sf-landscape-sm body.in-sea #hintBar {
+      left: max(10px, env(safe-area-inset-left));
+      right: calc(84px + env(safe-area-inset-right));
+    }
   </style>
 </head>
 <body>
@@ -924,6 +998,15 @@
     </div>
 
     <div id="floaters"></div>
+    <div id="seaHud">
+      <span class="pill" id="seaDist">航程 0 / 160 m</span>
+      <span class="pill" id="seaLoot">漂流物 木0 · 瓶0</span>
+      <button type="button" id="seaExitBtn" aria-label="回岛">回岛</button>
+    </div>
+    <div id="seaControls" aria-label="掌舵">
+      <button type="button" id="seaLeft" aria-label="向左掌舵">◀</button>
+      <button type="button" id="seaRight" aria-label="向右掌舵">▶</button>
+    </div>
   </div>
 
   <button type="button" id="orientBtn" title="切到横屏" aria-label="切换到横屏">
@@ -944,7 +1027,7 @@
       <h1 class="title">黏脚小岛</h1>
       <p class="tagline">太阳正好，海风慢慢 —— 逛逛岛、种点菜、钓钓鱼，再搭个秘密基地、盖间小屋</p>
       <button type="button" class="free-roam-btn" id="startFreeBtn"><b>上岛 · 随便逛逛</b><span>不赶任务，看海发呆也行</span></button>
-      <div class="help-line">点地 / 横屏摇杆走路 · 拿斧子砍树 · 按 E 或点提示条互动（种菜 / 钓鱼 / 秘密基地 / 空投箱 / 图纸盖房）· 1 2 3 切黏度 · 拖画布转视角</div>
+      <div class="help-line">点地 / 横屏摇杆走路 · 拿斧子砍树 · 按 E 或点提示条互动（种菜 / 钓鱼 / 秘密基地 / 空投箱 / 图纸盖房 / 小船出海）· 1 2 3 切黏度 · 拖画布转视角</div>
     </div>
   </div>
 
@@ -990,13 +1073,14 @@
 
   <!-- three.js r160.1 MIT -->
   <script src="vendor/three.min.js"></script>
-  <script src="src/config.js?v=17"></script>
-  <script src="src/audio.js?v=17"></script>
-  <script src="src/character.js?v=17"></script>
-  <script src="src/world.js?v=17"></script>
-  <script src="src/cozy.js?v=17"></script>
-  <script src="src/airdrop.js?v=17"></script>
-  <script src="src/house.js?v=17"></script>
-  <script src="src/game.js?v=17"></script>
+  <script src="src/config.js?v=18"></script>
+  <script src="src/audio.js?v=18"></script>
+  <script src="src/character.js?v=18"></script>
+  <script src="src/world.js?v=18"></script>
+  <script src="src/cozy.js?v=18"></script>
+  <script src="src/airdrop.js?v=18"></script>
+  <script src="src/house.js?v=18"></script>
+  <script src="src/boat.js?v=18"></script>
+  <script src="src/game.js?v=18"></script>
 </body>
 </html>
